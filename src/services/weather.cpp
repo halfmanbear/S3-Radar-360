@@ -46,6 +46,9 @@ size_t s_body_size;
 time_t s_latest;
 bool s_failed;
 uint32_t s_history_started;
+// True while a pass is downloading new frames. Frames arrive newest first, so
+// playback holds the newest one until the pass ends, then loops in order.
+bool s_loading;
 
 Request currentRequest() {
   xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -236,6 +239,7 @@ void worker(void*) {
             xSemaphoreTake(s_lock, portMAX_DELAY);
             bool cached = false;
             for (const auto& slot : s_slots) cached |= slot.time == entry.time;
+            if (!cached) s_loading = true;
             xSemaphoreGive(s_lock);
             if (cached) continue;
             if (!fetchFrame(request, sample, host, entry, timeline[0].time)) {
@@ -259,6 +263,8 @@ void worker(void*) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_request.generation == generation && s_request.mode == request.mode &&
             s_request.online) s_failed = failed;
+        if (s_loading && s_request.mode == Mode::History) s_history_started = millis();
+        s_loading = false;
         xSemaphoreGive(s_lock);
         next_frames = millis() + kRetryMs;
       }
@@ -333,7 +339,7 @@ Frame snapshot(View view, Mode mode, uint32_t now) {
       if (inHistory(slot.time, s_latest)) ordered[count++] = &slot;
     }
     const Slot* selected = newest;
-    if (mode == Mode::History && count) {
+    if (mode == Mode::History && count && !s_loading) {
       std::sort(ordered, ordered + count, [](const Slot* a, const Slot* b) { return a->time < b->time; });
       const int32_t elapsed = now - s_history_started;
       selected = ordered[playbackIndex(count, elapsed > 0 ? elapsed : 0)];

@@ -1,14 +1,14 @@
 # C3-Radar
 
-A live aircraft radar for your desk. An **ESP32-C3 Super Mini** or **ESP32-S3 SuperMini** drives a **2.1" round 360×360 GC9B72 display** showing the planes around you, taken from free community ADS-B feeds. No receiver or antenna needed — just Wi-Fi.
+A live aircraft radar for your desk. An **ESP32-C3 Super Mini** or **ESP32-S3 SuperMini** wired to a **2.1" round 360×360 GC9B72 display**, or a ready-made **[GeekMagic Radar 360 (RD03)](#geekmagic-radar-360-rd03)**, shows the planes around you, taken from free community ADS-B feeds. No receiver or antenna needed — just Wi-Fi.
 
-![Radar display: normal traffic over a map, an emergency alert, and military-only mode](docs/images/display-hero.png)
+![Radar display around London Heathrow: live traffic with the radar sweep and clock, the latest rain overlay, and police, air ambulance and military symbols at 5 km](docs/images/display-hero.png)
 
-*Rendered from captured live traffic with the firmware's own drawing code (see [PC preview](#pc-preview)). The emergency in the middle picture is simulated, and the map lines use coarse Natural Earth data; OpenStreetMap gives more detail on a real device.*
+*Rendered with the firmware's own drawing code (see [PC preview](#pc-preview)) from captured live traffic, a real RainViewer rain frame and an OpenStreetMap map. The police helicopter, air ambulance and military aircraft in the right-hand picture are simulated.*
 
 C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar) (made for a 1.28" 240×240 GC9A01) to the larger GC9B72 panel, and has grown a web page, maps, themes and over-the-air updates.
 
-> **Status: beta.** The ESP32-C3 build runs on real hardware. The ESP32-S3 build compiles and passes the same tests but is newer and less proven. If something misbehaves, see [Troubleshooting](#troubleshooting) and please open an issue.
+> **Status: beta.** The ESP32-C3 build runs on real hardware. The ESP32-S3 SuperMini build compiles and passes the same tests but is newer and less proven. The RD03 build runs on a test board, including browser updates, but has not finished its [acceptance checks](#geekmagic-radar-360-rd03). If something misbehaves, see [Troubleshooting](#troubleshooting) and please open an issue.
 
 ## Contents
 
@@ -26,9 +26,12 @@ C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/Mat
 - Sharp 360×360 graphics: smooth fonts and rings, compass ticks, runways of large airports.
 - Aircraft drawn as jet, light-aircraft or helicopter shapes pointing along their heading, coloured by altitude, with a speed line ahead and a trail behind.
 - Tags with callsign, type and altitude, plus a climb or descent arrow. Tags never overlap: in busy airspace, farther aircraft drop to one line or none.
-- Military aircraft in red with a ring, and a military-only mode.
+- Military aircraft as a gold diamond, UK police (`P`) and air ambulance (`+`) symbols, and a military-only mode.
+- Adaptive labels: in busy skies, callsigns only, with one aircraft's full tag rotating every five seconds.
 - Emergency alerts for squawk 7500, 7600 and 7700: flashing rings, a red squawk line and an `EMERGENCY` badge.
 - A local map under the traffic: coastline, lakes, rivers, borders, motorways, main roads, town names and airfields.
+- Latest rain from RainViewer under the traffic, and a double-tap weather playback page (S3 SuperMini and RD03).
+- An optional radar sweep and a clock with a UK timezone preset.
 - Five colour themes and a fully custom palette.
 
 **On the web page**
@@ -36,23 +39,25 @@ C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/Mat
 - A live copy of the screen that you can drag to move the radar.
 - Saved locations, each with its own map.
 - A switch for every tag line, the speed line, the trail and each map layer.
-- Firmware updates over Wi-Fi that keep all your settings.
+- Firmware updates over Wi-Fi that keep all your settings: check GitHub for a new release or upload a `.pru` file, then confirm with a tap on the radar.
 - A health readout: memory, redraw time, Wi-Fi signal, data feed.
 
 **Under the hood**
 
 - Automatic backup data feeds if the main one stops answering.
-- Easy Wi-Fi setup through the device's own hotspot.
+- Easy Wi-Fi setup through the device's own hotspot, with QR codes to join it and to open the web page afterwards.
 - Every radar gets its own name and address, so several can share a network.
 
 ## What you need
 
 | Part | Notes |
 |---|---|
-| ESP32-C3 Super Mini **or** ESP32-S3 SuperMini | 4 MB flash, USB-C. The S3 (ESP32-S3FH4R2) is faster and has more memory; both run the same features. |
+| ESP32-C3 Super Mini **or** ESP32-S3 SuperMini | 4 MB flash, USB-C. The S3 (ESP32-S3FH4R2) is faster and has PSRAM, which the weather page needs; otherwise both run the same features. |
 | 2.1" round TFT, GC9B72, 360×360, SPI | The back of the board is marked `GC9B72` |
 | 8 jumper wires | 7 if you skip the backlight wire |
 | USB-C data cable | For flashing and power |
+
+The GeekMagic Radar 360 (RD03) needs none of the parts above: see [its own section](#geekmagic-radar-360-rd03).
 
 ## Wiring
 
@@ -112,18 +117,18 @@ After that, updates go through the web page: see [Updating the firmware](#updati
 
 ## First-time setup
 
-![Wi-Fi setup, connecting, connected and failure screens](docs/images/status-screens.png)
+![Wi-Fi setup with a join QR code, connecting, connected with a settings QR code, and failure screens](docs/images/status-screens.png)
 
-1. Power the board. The screen turns yellow and shows **Wi-Fi setup**.
-2. On your phone or computer, join the Wi-Fi network shown on the screen, **`PlaneRadar-XXXX`** (the last four characters differ per device).
+1. Power the board. The screen shows **Join Wi-Fi** with a QR code.
+2. On your phone, scan the QR code to join the setup network. Or join the Wi-Fi network shown under it, **`PlaneRadar-XXXX`** (the last four characters differ per device).
 3. A setup page should open by itself. If it doesn't, browse to `http://192.168.4.1`.
 4. Choose **Configure WiFi**, pick your home network and enter its password.
 5. Optionally enter your latitude and longitude on the same form. You can also do this later from the web page, which is easier. Until you do, the radar is centred on Redmond Municipal Airport, Oregon.
-6. Save. The device shows **Connected** with its web address for a few seconds, then starts the radar.
+6. Save. The device shows **Open radar settings** with a QR code and its web address. Scan the code or type the address to open the web page. The radar starts after 15 seconds or a tap.
 
 ## Reading the display
 
-![Radar at the 10 km range around an airport](docs/images/display-10km.png)
+![Radar at the 10 km range around London Heathrow: runways, and full tags in light traffic](docs/images/display-10km.png)
 
 | On screen | Meaning |
 |---|---|
@@ -135,44 +140,50 @@ After that, updates go through the web page: see [Updating the firmware](#updati
 | Blue `P` | Police aircraft |
 | Teal `+` | Medical aircraft |
 | Flashing red rings, red `SQ 7700` line | An aircraft declaring an emergency: 7500 hijack, 7600 radio failure, 7700 general. Always shown, even in military-only mode. |
+| White ring around one aircraft | Adaptive labels: in busy skies most aircraft show only a callsign, and one ringed aircraft shows its full tag. If that tag doesn't fit beside it, its details appear in a pill near the top. The choice moves on every five seconds. |
 | Line ahead of an aircraft | Direction of travel; longer means faster |
 | Dots behind an aircraft | Where it has just been |
 | Tag | Callsign, aircraft type, and altitude in feet with ▲ climbing or ▼ descending |
 | Dots on the rim | Aircraft beyond the outer ring, shown at the correct bearing |
 | Teal lines and four-letter codes | Runways and codes of airports |
 | Thin blue, amber and dashed purple lines, grey names | The map: water, roads, borders and towns |
+| Time at the top | Clock (`--:--` until the time is known) |
+| Green sweep | Radar sweep, if switched on |
+| Coloured rain beneath the map | Latest rain, if **Show latest weather** is on (S3 SuperMini and RD03) |
 | `EMERGENCY` badge | At least one aircraft in view is declaring an emergency |
 | `MIL ONLY` badge | The military-only filter is on |
 | `NO DATA` badge | No aircraft data received for 30 seconds |
 
 Aircraft on the ground are hidden. Colours in this table are those of the default theme.
 
-### The BOOT button
+### The button
+
+The SuperMini boards use their **BOOT** button. The RD03 uses its single function button. It is separate from IO0, so pressing it never enters the ROM loader.
 
 | Action | Effect |
 |---|---|
-| Short press | Next range (5 → 10 → 15 → 25 km), or confirm a pending firmware update |
-| Double-tap | Switch between aircraft and weather on boards with weather support |
-| Hold 0.7 seconds or longer, then release before 3 seconds | Show the next detailed aircraft label in compact mode |
+| Short press | Next range (5 → 10 → 15 → 25 km). On boards with weather support the change waits 300 ms in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
+| Double-tap within 300 ms | Switch between the aircraft radar and weather playback (S3 SuperMini and RD03 with working PSRAM) |
+| Hold 0.7 seconds or longer, then release before 3 seconds | On the aircraft radar with adaptive labels in compact mode, show the next aircraft's full tag |
 | Hold 3 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
 
 ## The web page
 
-Once the radar is on your network, open the address shown on the **Connected** screen at start-up: either the IP address or the name, such as `http://plane-radar-a1b2.local`.
+Once the radar is on your network, scan the QR code or open the address shown on the **Open radar settings** screen at start-up: either the IP address or the name, such as `http://plane-radar-a1b2.local`.
 
 <img src="docs/images/web-desktop.png" alt="Web page on a computer" width="640"> <img src="docs/images/web-phone.png" alt="Web page on a phone" width="210">
 
 | Section | What it does |
 |---|---|
 | Display | Live copy of the screen, refreshed about every 2 seconds, and the range buttons |
-| Aircraft | Military-only, runways, units, what to show for each aircraft, and the altitude colour key |
+| Aircraft | Military-only, runways, units, adaptive labels, police and medical aircraft lists, what to show for each aircraft, and the altitude colour key |
 | Map | Download or remove a map, and a switch for each layer |
 | Location | Where the radar is centred, and your saved locations |
 | Colours | Theme picker and the custom colour editor |
-| Screen | Brightness, rotation and an invert-colours fix |
+| Screen | Brightness, weather overlay, radar sweep, clock and timezone, rotation and an invert-colours fix |
 | Network | Device name and web server port, plus links to Wi-Fi setup and device info |
 | Device health | How the device is doing |
-| Firmware update | The installed version, and installing a new one |
+| Firmware update | The installed version, checking GitHub for a newer one, and installing it or an uploaded `.pru` file |
 
 Changes apply immediately and are remembered after a power cut.
 
@@ -188,9 +199,7 @@ To save a spot, type a name and click **Save to list**. You can keep up to eight
 
 ### The map
 
-![Radar with the map layer at 25 km and 10 km](docs/images/display-map.png)
-
-*Rendered with coarse Natural Earth data; OpenStreetMap gives far more detail.*
+![Radar with an OpenStreetMap map at 25 km, 15 km and 10 km](docs/images/display-map.png)
 
 1. Move the radar to where you want the map.
 2. Under **Map**, click **Download map for this location**. Your browser fetches about 40 km in every direction from OpenStreetMap, one layer at a time, shrinks it, and sends it to the radar. The browser needs internet access. It can take a few minutes, depending on how busy the OpenStreetMap servers are; when it finishes, the page reports how long the download and the transfer to the radar took.
@@ -277,7 +286,7 @@ Older SuperMini firmware with the legacy update page can use its board's raw `-u
 
 **Device name.** Each radar names itself `plane-radar-xxxx`, using four characters from its chip, so two radars never share an address or a setup hotspot. To rename one, enter a name under **Network**: "Kitchen Radar" becomes `http://kitchen-radar.local`.
 
-**Web server port.** Enter a port from 1 to 65535 and click **Change port**. The web server restarts and your browser follows it, for example to `http://plane-radar-a1b2.local:8080`. The setup hotspot always uses port 80, and the **Connected** screen shows the current address and port. Several radars can all stay on port 80, because each has its own IP address.
+**Web server port.** Enter a port from 1 to 65535 and click **Change port**. The web server restarts and your browser follows it, for example to `http://plane-radar-a1b2.local:8080`. The setup hotspot always uses port 80, and the **Open radar settings** screen shows the current address and port. Several radars can all stay on port 80, because each has its own IP address.
 
 **Data feeds.** The radar normally reads [adsb.fi](https://opendata.adsb.fi/). After two failed requests in a row it moves to [adsb.lol](https://www.adsb.lol/), then [airplanes.live](https://airplanes.live/), and tries adsb.fi again every 15 minutes. The status line at the top of the page says "backup feed" while one is in use. Each radar asks once every 5 seconds; the feeds allow about one request per second from a home connection, so a handful of radars is fine.
 
@@ -291,17 +300,17 @@ Older SuperMini firmware with the legacy update page can use its board's raw `-u
 | Colours look like a photo negative | Web page → Screen → **Invert colours** |
 | Red and blue are swapped | Your panel uses the other colour order: set `kDisplayRgbOrder` to `false` in `include/config.h` and rebuild |
 | Picture is sideways or upside down | Web page → Screen → **Rotation** |
-| The `.local` address doesn't open | Use the IP address from the **Connected** screen or your router's device list; add `:port` if you changed the port |
+| The `.local` address doesn't open | Use the IP address from the **Open radar settings** screen or your router's device list; add `:port` if you changed the port |
 | No aircraft | Check the location, try the 25 km range, and make sure military-only is off |
 | `NO DATA` badge | The radar has received no usable aircraft snapshot recently. Check your internet connection; **Device health** shows the feed and the last request. |
 | Location is refused | The message quotes what the radar received. Enter plain decimal numbers, such as `44.2541` and `-121.1500`. |
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
-| Stuck on the yellow **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold **BOOT** for 3 seconds and run setup again. |
+| Stuck on the **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold the button for 3 seconds and run setup again. |
 | Setup hotspot appears after a power cut | Your router was probably still starting. When a network is already saved, the hotspot closes after 3 minutes (unless you are using it) and the radar goes back to retrying your network. |
 | Firmware update is refused | Choose the `.pru` package for your board and tap the button when prompted |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
 | Black screen with no "C3-Radar starting" text at power-up | The display itself is not responding: check wiring and power |
-| Forgot the web port | Hold **BOOT** for 3 seconds to reset everything |
+| Forgot the web port | Hold the button for 3 seconds to reset everything |
 
 For more detail, connect over USB and open a serial monitor at 115200 baud.
 
@@ -416,6 +425,10 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 | `C3_MAP_LAYERS` | Map layer switches as a number (127 = all) |
 | `C3_AC_SHOW` | Aircraft display switches as a number (31 = all) |
 | `C3_ADD_MS` | Extra milliseconds on the clock, for example to catch a flash phase |
+| `C3_SWEEP`, `C3_WEATHER` | Set to draw the radar sweep, or the rain overlay and weather page (`weather.bmp`) |
+| `C3_HIDE_CLOCK` | Set to hide the clock |
+| `C3_WEATHER_TILES` | Folder of RainViewer tiles saved as raw 256×256 RGBA files named `<zoom>_<x>_<y>.rgba`; without it the rain is a synthetic shower. The preview prints `need tile z/x/y` for any that are missing. |
+| `C3_WEATHER_TIME` | Unix time of that rain frame, for the `Rain HH:MM` label |
 
 ### Web API
 
@@ -461,14 +474,16 @@ Released under the [MIT licence](LICENSE).
 
 ### Weather, sweep, and clock
 
+![Latest rain overlaid on the aircraft radar at 15 km, and the weather playback page](docs/images/display-weather.png)
+
 On the S3 SuperMini and RD03 with working PSRAM, double-tap the radar button
 within 300 ms to switch between aircraft radar and weather playback. A single
 tap changes the shared range after the double-tap window. The weather page
 replays up to seven observed precipitation frames from the latest available
 hour, oldest first, with the newest frame held longer. Its rain timestamp uses
 the same timezone as the current clock. On the C3 or when PSRAM is unavailable,
-a single tap changes range immediately. Hold the board's button for three
-seconds to reset Wi-Fi.
+a single tap changes range immediately. Holding the button for three seconds
+erases Wi-Fi, location and settings (see [The button](#the-button)).
 
 In the web settings, **Show latest weather** overlays the latest precipitation
 frame on the aircraft radar. **Radar sweep** adds a green sweep beneath the

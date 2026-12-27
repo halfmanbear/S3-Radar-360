@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -117,6 +118,34 @@ Frame snapshot(View view, Mode mode, uint32_t) {
   Sampling sampling;
   if (!project(view, sampling)) return {nullptr, 0, State::Unavailable};
   static uint16_t pixels[kPixels];
+  // C3_WEATHER_TILES=<dir> samples real RainViewer tiles, saved as raw
+  // 256x256 RGBA files named <zoom>_<x>_<y>.rgba, like the firmware does.
+  if (const char* dir = std::getenv("C3_WEATHER_TILES")) {
+    const int world = kTile << sampling.zoom;
+    for (int y = 0; y < kSide; ++y) {
+      for (int x = 0; x < kSide; ++x) {
+        uint16_t v = 0;
+        const int sx = (sampling.x[x] % world + world) % world, sy = sampling.y[y];
+        if (sy >= 0) {
+          static std::map<std::string, std::string> tiles;
+          const std::string name = std::string(dir) + "/" + std::to_string(sampling.zoom) + "_" +
+                                   std::to_string(sx / kTile) + "_" + std::to_string(sy / kTile) + ".rgba";
+          auto found = tiles.find(name);
+          if (found == tiles.end()) found = tiles.emplace(name, slurp(name)).first;
+          const std::string& tile = found->second;
+          if (tile.size() != kTile * kTile * 4) {
+            std::printf("need tile %d/%d/%d\n", sampling.zoom, sx / kTile, sy / kTile);
+            return {nullptr, 0, State::Unavailable};
+          }
+          const auto* p = reinterpret_cast<const uint8_t*>(tile.data()) + ((sy % kTile) * kTile + sx % kTile) * 4;
+          if (p[3] >= 32) v = std::max<uint16_t>(1, ui::radar::rgb565(p[0], p[1], p[2]));
+        }
+        pixels[y * kSide + x] = v;
+      }
+    }
+    const char* when = std::getenv("C3_WEATHER_TIME");
+    return {pixels, when ? static_cast<uint32_t>(std::atol(when)) : 1784550600u, State::Ready};
+  }
   // A synthetic echo anchored 4 km east and 3 km north of the radar.
   Sampling echo;
   const float lat = view.lat + 3.0f / 111.0f;

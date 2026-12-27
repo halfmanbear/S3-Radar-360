@@ -82,8 +82,8 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <div class="row"><div>Distances in miles</div>
   <label class="sw"><input type="checkbox" data-k="miles"><span></span></label></div>
  <div class="row"><div>Adaptive labels<small>Hold the radar button for 0.7–3 seconds to advance detail in crowded traffic.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
- <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input id="police_ids" maxlength="192"></div>
- <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input id="medical_ids" maxlength="192"></div>
+ <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input type="text" id="police_ids" maxlength="192"></div>
+ <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input type="text" id="medical_ids" maxlength="192"></div>
  <div style="font-size:12px;color:var(--dim)">UK police (UKP) and air ambulance (HLE) callsigns are detected automatically. These lists are optional.</div>
  <div class="row"><div>Callsign</div><label class="sw"><input type="checkbox" data-abit="1"><span></span></label></div>
  <div class="row"><div>Aircraft type</div><label class="sw"><input type="checkbox" data-abit="2"><span></span></label></div>
@@ -242,7 +242,7 @@ function fill(s){
     (h.no_fetch?' and aircraft data is switched off':'')+'. Remove the maps or install other firmware, then restart.';
   const tb=$('health');tb.textContent='';
   for(const r of rows){const tr=tb.insertRow();const a=tr.insertCell(),b=tr.insertCell();
-    a.textContent=r[0];b.textContent=r[1];a.style.cssText='color:var(--dim);padding:5px 12px 5px 0;white-space:nowrap;vertical-align:top';b.style.padding='5px 0'}
+    a.textContent=r[0];b.textContent=r[1];a.style.cssText='color:var(--dim);padding:5px 12px 5px 0;width:40%;vertical-align:top';b.style.padding='5px 0'}
 
   const box=$('ranges');box.textContent='';
   s.ranges.forEach((label,i)=>{const b=document.createElement('button');b.textContent=label;
