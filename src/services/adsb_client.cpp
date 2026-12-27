@@ -7,13 +7,18 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
+#include "services/radar_location.h"
+#include "ui/radar_range.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "config.h"
 #include "services/adsb_store.h"
+#include "services/adsb_response.h"
 #include "services/http_body_framing.h"
 
 namespace services::adsb {
@@ -41,14 +46,13 @@ constexpr uint8_t kFailuresBeforeSwitch = 2;
 /** While on a fallback, go back and try the first feed this often. */
 constexpr unsigned long kRetryPrimaryMs = 15UL * 60UL * 1000UL;
 
-size_t s_source = 0;
+std::atomic<size_t> s_source{0};
 uint8_t s_fail_streak = 0;
 unsigned long s_fallback_since_ms = 0;
-uint32_t s_last_fetch_ms = 0;
-uint32_t s_ok_count = 0;
-uint32_t s_fail_count = 0;
-int s_last_status = 0;
-constexpr float kKmPerNm = 1.852f;
+std::atomic<uint32_t> s_last_fetch_ms{0};
+std::atomic<uint32_t> s_ok_count{0};
+std::atomic<uint32_t> s_fail_count{0};
+std::atomic<int> s_last_status{0};
 constexpr int kConnectTimeoutMs = 5000;  // TLS handshake needs room
 constexpr unsigned long kRequestTimeoutMs = 6000;
 
@@ -56,6 +60,15 @@ constexpr unsigned long kMinFetchSpacingMs = 1100;
 
 PollFn s_poll_fn = nullptr;
 TaskHandle_t s_fetch_task = nullptr;
+struct Query {
+  double lat;
+  double lon;
+  float radius;
+  bool military;
+  uint32_t revision;
+};
+Query s_query{};
+SemaphoreHandle_t s_query_mutex = nullptr;
 
 void pollNetwork() {
   if (s_poll_fn != nullptr) {
@@ -65,8 +78,8 @@ void pollNetwork() {
 
 int performGetWithPoll(HTTPClient& http) {
   http.setConnectTimeout(kConnectTimeoutMs);
-  const unsigned long deadline = millis() + kRequestTimeoutMs;
-  while (millis() < deadline) {
+  const unsigned long started = millis();
+  while (millis() - started < kRequestTimeoutMs) {
     pollNetwork();
     const int code = http.GET();
     if (code > 0) {
@@ -97,8 +110,8 @@ int performGetWithPoll(HTTPClient& http) {
 class PollingSocketSource {
  public:
   PollingSocketSource(HTTPClient& http, WiFiClient& stream,
-                      unsigned long deadline)
-      : http_(&http), stream_(&stream), deadline_(deadline) {}
+                      unsigned long started)
+      : http_(&http), stream_(&stream), started_(started) {}
 
   /** Next raw byte, or -1 once the socket closes or the deadline passes. */
   int read() {
@@ -112,7 +125,7 @@ class PollingSocketSource {
   bool refill() {
     pos_ = 0;
     len_ = 0;
-    while (millis() < deadline_) {
+    while (millis() - started_ < kRequestTimeoutMs) {
       pollNetwork();
       const int available = stream_->available();
       if (available > 0) {
@@ -135,7 +148,7 @@ class PollingSocketSource {
 
   HTTPClient* http_;
   WiFiClient* stream_;
-  unsigned long deadline_;
+  unsigned long started_;
   char buffer_[512];
   size_t pos_ = 0;
   size_t len_ = 0;
@@ -143,20 +156,31 @@ class PollingSocketSource {
 
 using BodyReader = services::http::BodyFramer<PollingSocketSource>;
 
-float kmToNauticalMiles(float km) { return km / kKmPerNm; }
-
 }  // namespace
 
 void setPollFn(PollFn fn) { s_poll_fn = fn; }
 
-void requestRefresh() {
-  if (s_fetch_task != nullptr) {
-    xTaskNotifyGive(s_fetch_task);
+void syncFetchSettings() {
+  if (s_query_mutex == nullptr) return;
+  xSemaphoreTake(s_query_mutex, portMAX_DELAY);
+  const Query next{location::lat(), location::lon(), ui::radar::fetchRadiusKm(),
+                   ui::radar::militaryOnly(), s_query.revision + 1};
+  const bool moved = next.lat != s_query.lat || next.lon != s_query.lon;
+  if (moved || next.radius != s_query.radius || next.military != s_query.military) {
+    if (moved) invalidateSnapshot();
+    s_query = next;
+    if (s_fetch_task != nullptr) xTaskNotifyGive(s_fetch_task);
   }
+  xSemaphoreGive(s_query_mutex);
+}
+
+bool initFetchSettings() {
+  s_query_mutex = xSemaphoreCreateMutex();
+  syncFetchSettings();
+  return s_query_mutex != nullptr;
 }
 
 void waitForNextFetch(unsigned long interval_ms) {
-  s_fetch_task = xTaskGetCurrentTaskHandle();
   const bool early = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(interval_ms)) != 0;
   if (early) {
     // adsb.fi allows one request per second; never poll faster than that.
@@ -167,8 +191,7 @@ void waitForNextFetch(unsigned long interval_ms) {
 
 namespace {
 
-bool fetchFrom(const Source& src, double center_lat, double center_lon,
-               float fetch_radius_km, bool military_only);
+bool fetchFrom(const Source& src, const Query& query);
 
 }  // namespace
 
@@ -177,8 +200,11 @@ FetchStats stats() {
                     s_last_status};
 }
 
-bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km,
-                 bool military_only) {
+bool fetchUpdate() {
+  xSemaphoreTake(s_query_mutex, portMAX_DELAY);
+  s_fetch_task = xTaskGetCurrentTaskHandle();
+  const Query query = s_query;
+  xSemaphoreGive(s_query_mutex);
   if (s_source != 0 && millis() - s_fallback_since_ms > kRetryPrimaryMs) {
     Serial.printf("adsb: trying %s again\n", kSources[0].name);
     s_source = 0;
@@ -186,8 +212,7 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km,
   }
 
   const unsigned long started = millis();
-  const bool ok = fetchFrom(kSources[s_source], center_lat, center_lon, fetch_radius_km,
-                            military_only);
+  const bool ok = fetchFrom(kSources[s_source], query);
   s_last_fetch_ms = millis() - started;
   if (ok) {
     ++s_ok_count;
@@ -206,20 +231,11 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km,
 
 namespace {
 
-bool fetchFrom(const Source& src, double center_lat, double center_lon,
-               float fetch_radius_km, bool military_only) {
-  const float dist_nm = kmToNauticalMiles(fetch_radius_km);
-
+bool fetchFrom(const Source& src, const Query& query) {
   s_last_status = 0;
-  // snprintf, not String(value, n): Arduino's String pads numbers with spaces
-  // to a minimum width ("/dist/ 4"), which the feeds reject as a bad request.
-  // The distance is rounded up to whole nautical miles (feeds allow 1..250).
-  int dist = static_cast<int>(ceilf(dist_nm));
-  if (dist < 1) dist = 1;
-  if (dist > 250) dist = 250;
   char url[160];
-  snprintf(url, sizeof(url), "%s%.6f%s%.6f%s%d", src.prefix, center_lat, src.lon_sep,
-           center_lon, src.dist_sep, dist);
+  formatFeedUrl(url, sizeof(url), src.prefix, src.lon_sep, src.dist_sep,
+                query.lat, query.lon, query.radius);
 
   // Keep only the fields we render; the rest never reaches RAM.
   JsonDocument filter;
@@ -263,7 +279,7 @@ bool fetchFrom(const Source& src, double center_lat, double center_lon,
           ? services::http::BodyFraming::kChunked
           : services::http::BodyFraming::kIdentity;
 
-  PollingSocketSource source(http, *stream, millis() + kRequestTimeoutMs);
+  PollingSocketSource source(http, *stream, millis());
   BodyReader body(source, framing, http.getSize());
   JsonDocument doc;
   const DeserializationError err =
@@ -273,7 +289,7 @@ bool fetchFrom(const Source& src, double center_lat, double center_lon,
   // connection, but a prerequisite for ever reusing one.
   body.drain();
   http.end();
-  if (err) {
+  if (err || body.truncated() || body.framingError()) {
     if (body.framingError()) {
       Serial.println("adsb: malformed chunked body");
     } else if (body.bytesRead() == 0) {
@@ -288,9 +304,16 @@ bool fetchFrom(const Source& src, double center_lat, double center_lon,
   // another thread never sees a half-updated list. Static: only the single
   // fetch task calls this, and it keeps ~6 KB off that task's stack.
   static Aircraft parsed[kMaxAircraft];
-  const size_t n = parseAircraft(doc["ac"].as<JsonArray>(), parsed,
-                                 kMaxAircraft, military_only);
-  publish(parsed, n);
+  const JsonArray aircraft = doc["ac"].as<JsonArray>();
+  if (!validFeedResponse(doc)) {
+    Serial.println("adsb: missing aircraft array");
+    return false;
+  }
+  const size_t n = parseAircraft(aircraft, parsed, kMaxAircraft,
+                                 query.military, query.lat, query.lon);
+  xSemaphoreTake(s_query_mutex, portMAX_DELAY);
+  if (query.revision == s_query.revision) publish(parsed, n);
+  xSemaphoreGive(s_query_mutex);
   Serial.printf("adsb: %u aircraft (%s)\n", static_cast<unsigned>(n), src.name);
   return true;
 }

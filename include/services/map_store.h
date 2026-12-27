@@ -28,7 +28,7 @@ void init();
 size_t capacity();
 /** Bytes still free for another map. */
 size_t freeBytes();
-/** Bytes a new map for the current location may use (free space plus the map it replaces). */
+/** Bytes a new map for the current location may use while keeping existing maps. */
 size_t roomForCurrentLocation();
 
 size_t count();
@@ -44,13 +44,13 @@ void selectForLocation();
 
 /**
  * Streamed upload of a map for the current location; it replaces the old map
- * for that spot. With expected_bytes known and room for both, the old map is
- * kept until the new one has been checked, so a failed upload loses nothing.
+ * for that spot after validation and commit. The size must be supplied.
  */
 bool uploadBegin(size_t expected_bytes);
 bool uploadWrite(const uint8_t* data, size_t len);
 /** Validates what was written and starts using it. False if it is not a map. */
 bool uploadEnd();
+void uploadAbort();
 
 /** True if a stored map was made within kSameSpotKm of lat / lon. */
 bool hasMapNear(double lat, double lon);
@@ -58,6 +58,6 @@ bool hasMapNear(double lat, double lon);
 /** Remove one stored map. */
 bool remove(size_t index);
 /** Remove every stored map. */
-void removeAll();
+bool removeAll();
 
 }  // namespace services::mapstore

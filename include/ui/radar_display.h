@@ -10,6 +10,8 @@ bool radarDisplayInit();
 
 /** Compose a fresh frame (grid, runways, aircraft) and send it to the panel. */
 void radarDisplayDraw();
+void radarDisplayAdvanceDetail();
+void radarDisplaySetWeatherPage(bool enabled);
 
 /** Same as radarDisplayDraw(); kept for the periodic redraw call site. */
 void radarDisplayRefreshAircraft();

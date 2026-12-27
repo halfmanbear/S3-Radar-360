@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
 permissions:
@@ -36,28 +36,34 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Build and merge
+      - name: Select firmware version
         run: |
-          pio run -e supermini -e s3supermini
-          pio run -t merge -e supermini -e s3supermini
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "PLANE_RADAR_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build and merge all boards
+        run: pio run -t merge -e supermini -e s3supermini -e rd03
 
       - name: Package release files
+        if: github.ref_type == 'tag'
         run: |
-          VERSION="${GITHUB_REF_NAME}"
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="manual-${GITHUB_SHA::7}"
-          fi
+          VERSION="$GITHUB_REF_NAME"
           mkdir -p dist
           # full   = everything, for USB flashing at 0x0 (erases settings)
-          # update = app only, for the web page's Firmware update (keeps settings)
+          # Raw app files support the update page on older SuperMini firmware.
           cp .pio/build/supermini/firmware-merged.bin "dist/c3-radar-${VERSION}-esp32c3-full.bin"
           cp .pio/build/supermini/firmware.bin "dist/c3-radar-${VERSION}-esp32c3-update.bin"
           cp .pio/build/s3supermini/firmware-merged.bin "dist/c3-radar-${VERSION}-esp32s3-full.bin"
           cp .pio/build/s3supermini/firmware.bin "dist/c3-radar-${VERSION}-esp32s3-update.bin"
-          (cd dist && sha256sum *.bin > "c3-radar-${VERSION}.sha256")
-          echo "version=${VERSION}" >> "$GITHUB_ENV"
+          for board in supermini s3supermini; do
+            python scripts/package_update.py "$board" "$VERSION" ".pio/build/$board/firmware.bin" "dist/plane-radar-$board.pru"
+          done
+          # Publish the RD03 package only after completing OTA acceptance on hardware.
+          (cd dist && sha256sum *.bin *.pru > "c3-radar-${VERSION}.sha256")
 
       - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*

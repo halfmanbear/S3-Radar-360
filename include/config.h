@@ -7,7 +7,12 @@
 #include <sdkconfig.h>  // CONFIG_IDF_TARGET_* (absent in the PC preview build)
 #endif
 
-#define PLANE_RADAR_VERSION "0.14.10"
+#ifndef PLANE_RADAR_VERSION
+#define PLANE_RADAR_VERSION "0.15.0"
+#endif
+#ifndef PLANE_RADAR_RELEASE_REPO
+#define PLANE_RADAR_RELEASE_REPO "halfmanbear/S3-Radar-360"
+#endif
 
 namespace config {
 
@@ -51,7 +56,9 @@ constexpr uint8_t kDisplayMountQuarterTurns = 1;
 constexpr float kDisplayMountTrimDeg = 0.0f;
 constexpr bool kDisplayBacklightInvert = true;
 constexpr bool kDisplaySpi3Wire = false;
-constexpr bool kWebFirmwareUpdate = false;
+constexpr bool kWebFirmwareUpdate = true;
+constexpr char kUpdateTarget[] = "rd03";
+constexpr uint32_t kUpdateSlotLength = 0x300000;
 #else
 constexpr char kWifiResetHint[] = "Hold BOOT 3 sec";
 constexpr uint8_t kDisplayMountQuarterTurns = 0;
@@ -59,7 +66,9 @@ constexpr float kDisplayMountTrimDeg = 0.0f;
 constexpr bool kDisplayBacklightInvert = false;
 constexpr bool kDisplaySpi3Wire = true;
 constexpr bool kWebFirmwareUpdate = true;
+constexpr uint32_t kUpdateSlotLength = 0x1C0000;
 #if CONFIG_IDF_TARGET_ESP32S3
+constexpr char kUpdateTarget[] = "s3supermini";
 // ESP32-S3 SuperMini: 3V3, GND, 13, 12, 11, 10, 9, 8 are one row of the header.
 constexpr char kBoardName[] = "ESP32-S3 SuperMini";
 constexpr gpio_num_t kBootPin = GPIO_NUM_0;
@@ -70,6 +79,7 @@ constexpr gpio_num_t kDisplayPinCs = GPIO_NUM_10;
 constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_9;
 constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_8;
 #else
+constexpr char kUpdateTarget[] = "supermini";
 // ESP32-C3 Super Mini.
 constexpr char kBoardName[] = "ESP32-C3 Super Mini";
 constexpr gpio_num_t kBootPin = GPIO_NUM_9;
@@ -103,7 +113,7 @@ constexpr bool kDisplayRgbOrder = true;
 /** Default HTTP port for the LAN web page (changeable from the web page). */
 constexpr uint16_t kDefaultHttpPort = 80;
 /** How long the "Connected / address" screen stays up after joining Wi-Fi. */
-constexpr unsigned long kConnectedScreenMs = 3500;
+constexpr unsigned long kConnectedScreenMs = 15000;
 
 // --- Radar center defaults (overridden via WiFi setup portal) ---
 // Redmond Municipal Airport (Roberts Field, KRDM), Oregon.

@@ -14,6 +14,10 @@
 #include "services/adsb_client.h"
 #include "services/device_settings.h"
 #include "services/radar_location.h"
+#include "services/radar_extras.h"
+#include "services/weather.h"
+#include "services/aircraft_class.h"
+#include "ui/adaptive_labels.h"
 #include "ui/map_layer.h"
 #include "ui/radar_range.h"
 #include "ui/radar_theme.h"
@@ -53,6 +57,7 @@ constexpr UiFont kTagFont = UiFont::kSmall14;
 constexpr int kTagPadX = 3;
 constexpr int kTagPadY = 1;
 constexpr int kTagArrowW = 10;
+constexpr uint16_t kMilitaryGold = radar::rgb565(235, 177, 45);
 /** Tags must stay inside this radius so the round glass does not clip them. */
 constexpr int kTagSafeRadius = kCx - 4;
 
@@ -139,6 +144,9 @@ struct PlaneItem {
   uint8_t trail_count;
   bool has_vector;
   bool has_tag;
+  int8_t side;
+  bool selected;
+  services::adsb::Role role;
   bool show_call;
   bool show_squawk;  // emergency squawk line, always shown
   bool show_type;
@@ -209,12 +217,37 @@ bool s_blink = false;
 /** Smoothed time to compose and send one frame, in microseconds. */
 uint32_t s_frame_us = 0;
 bool s_frame_valid = false;
+bool s_weather_page = false;
+bool s_clock_visible = false;
+bool s_sweep_visible = false;
+char s_clock[6];
+char s_weather_label[32];
+services::weather::Frame s_weather;
+constexpr int kClockY = 53;
+constexpr int kWeatherY = 75;
+constexpr int kDetailY = 98;
+constexpr int kDetailWidth = 224;
+char s_detail[42] = "";
+radar::AdaptiveLabels<services::adsb::kMaxAircraft> s_adaptive;
+unsigned s_detail_steps = 0;
+struct TagSide {
+  uint32_t hex;
+  int8_t side;
+};
+TagSide s_tag_sides[services::adsb::kMaxAircraft];
+size_t s_tag_side_count = 0;
+constexpr int kClockWidth = 66;
+constexpr int kWeatherWidth = 166;
+
+struct SweepDirection { float x, y; };
+SweepDirection s_sweep_head;
+SweepDirection s_sweep_tail;
 unsigned long s_first_frame_ms = 0;
 
 int s_tag_line_h = 15;
 
 /** Fixed furniture (compass letters, labels, centre mark) that tags keep clear of. */
-constexpr size_t kMaxObstacles = 8 + runway::kMaxLabels;
+constexpr size_t kMaxObstacles = 12 + runway::kMaxLabels;
 Rect s_obstacles[kMaxObstacles];
 size_t s_obstacle_count = 0;
 
@@ -394,7 +427,7 @@ bool tagSpotFree(const Rect& r, size_t self) {
     if (rectsOverlap(r, iconRect(s_items[i]))) {
       return false;
     }
-    if (i < self && s_items[i].has_tag && rectsOverlap(r, s_items[i].tag)) {
+    if (s_items[i].has_tag && rectsOverlap(r, s_items[i].tag)) {
       return false;
     }
   }
@@ -452,71 +485,143 @@ bool placeTag(size_t self, int w, int h) {
   const int yd_below = item.y + diag;
   const int yd_above = item.y - diag - h;
 
-  // Toward the scope centre first (the classic layout), then the rest.
   const int spots[8][2] = {
-      {west ? x_right : x_left, y_mid},
-      {x_mid, north ? y_below : y_above},
-      {west ? xd_right : xd_left, north ? yd_below : yd_above},
-      {west ? x_left : x_right, y_mid},
-      {x_mid, north ? y_above : y_below},
-      {west ? xd_right : xd_left, north ? yd_above : yd_below},
-      {west ? xd_left : xd_right, north ? yd_below : yd_above},
-      {west ? xd_left : xd_right, north ? yd_above : yd_below},
+      {x_right, y_mid}, {x_left, y_mid}, {x_mid, y_below}, {x_mid, y_above},
+      {xd_right, yd_below}, {xd_right, yd_above},
+      {xd_left, yd_below}, {xd_left, yd_above},
   };
-  for (const auto& spot_xy : spots) {
-    const Rect r{static_cast<int16_t>(spot_xy[0]), static_cast<int16_t>(spot_xy[1]),
+  const int order[] = {item.side, west ? 0 : 1, north ? 2 : 3,
+                       (west ? 4 : 6) + !north, west ? 1 : 0, north ? 3 : 2,
+                       (west ? 4 : 6) + north, (west ? 6 : 4) + !north,
+                       (west ? 6 : 4) + north};
+  for (int side : order) {
+    if (side < 0) continue;
+    const Rect r{static_cast<int16_t>(spots[side][0]), static_cast<int16_t>(spots[side][1]),
                  static_cast<int16_t>(w), static_cast<int16_t>(h)};
     if (rectInsideGlass(r) && tagSpotFree(r, self)) {
       item.tag = r;
+      item.side = side;
       return true;
     }
   }
   return false;
 }
 
-/**
- * Decide what tag item `self` gets. Items are laid out nearest-first, so close
- * traffic gets the full callsign / type / altitude block; when the scope is
- * busy, later aircraft fall back to a callsign-only tag and finally to no tag
- * at all rather than drawing text over each other.
- */
-void layoutTag(size_t self) {
+bool layoutTag(size_t self, bool detail, bool emergency_fallback = false) {
   PlaneItem& item = s_items[self];
   const Aircraft& plane = s_planes[item.index];
-  item.has_tag = false;
   const uint8_t show = radar::aircraftShow();
-  item.show_call = (show & radar::kShowCallsign) != 0 && plane.callsign[0] != '\0';
-  item.show_type = (show & radar::kShowType) != 0 && plane.type[0] != '\0';
-  item.show_alt = (show & radar::kShowAltitude) != 0 && plane.alt[0] != '\0';
   item.show_squawk = plane.emergency != 0;
-  if (item.show_squawk && plane.callsign[0] != '\0') {
-    item.show_call = true;  // an emergency is always identified
-  }
-  const int lines = item.show_call + item.show_squawk + item.show_type + item.show_alt;
-  if (lines == 0) {
-    return;
-  }
+  item.show_call = ((show & radar::kShowCallsign) || item.show_squawk) && plane.callsign[0];
+  item.show_type = detail && (show & radar::kShowType) && plane.type[0];
+  item.show_alt = detail && (show & radar::kShowAltitude) && plane.alt[0];
 
   int w = 0;
   int h = 0;
   measureTag(plane, item, &w, &h);
-  if (placeTag(self, w, h)) {
-    item.has_tag = true;
-    return;
+  item.has_tag = w && placeTag(self, w, h);
+  if (emergency_fallback && !item.has_tag && item.show_squawk) {
+    // A stack of co-located aircraft can block all eight local tag positions.
+    for (int y = 112; y <= 286 && !item.has_tag; y += h + 2) {
+      for (int x = 34; x + w < 326; x += 12) {
+        const Rect r{static_cast<int16_t>(x), static_cast<int16_t>(y),
+                     static_cast<int16_t>(w), static_cast<int16_t>(h)};
+        if (!rectInsideGlass(r) || !tagSpotFree(r, self)) continue;
+        item.tag = r;
+        item.has_tag = true;
+        break;
+      }
+    }
   }
-  if (lines == 1 || (lines == 2 && item.show_squawk && item.show_call)) {
-    return;
+  return !w || item.has_tag;
+}
+
+void layoutAircraftLabels(uint32_t now) {
+  s_detail[0] = 0;
+  if (s_weather_page) return;
+  const bool adaptive = radar::adaptiveLabels();
+  bool fits = true;
+  size_t emergencies = 0;
+  while (emergencies < s_item_count && s_planes[s_items[emergencies].index].emergency) {
+    fits &= layoutTag(emergencies++, false, true);
   }
-  // No room for the whole block: keep the single most useful line (plus the
-  // squawk for an emergency).
-  if (item.show_call || item.show_squawk) {
-    item.show_type = false;
-    item.show_alt = false;
-  } else {
-    item.show_type = false;
+  const bool trial = !adaptive || s_item_count <= (s_adaptive.compact() ? 3 : 4);
+  if (trial) {
+    for (size_t i = emergencies; i < s_item_count; ++i) {
+      if (layoutTag(i, true)) continue;
+      fits = false;
+      if (!adaptive) layoutTag(i, false);
+    }
   }
-  measureTag(plane, item, &w, &h);
-  item.has_tag = placeTag(self, w, h);
+  if (trial) {
+    for (size_t i = 0; i < emergencies; ++i) {
+      const PlaneItem previous = s_items[i];
+      if (layoutTag(i, true)) continue;
+      s_items[i] = previous;
+      fits = false;
+    }
+  }
+  if (!adaptive) s_adaptive.reset();
+  const bool compact = adaptive && s_adaptive.update(s_item_count, trial && fits, now);
+  if (compact) {
+    addObstacle(kCx, kDetailY, kDetailWidth, fontHeight(kTagFont) + 4);
+    for (size_t i = 0; i < s_item_count; ++i) s_items[i].has_tag = false;
+    for (size_t i = 0; i < emergencies; ++i) layoutTag(i, false, true);
+
+    size_t eligible[services::adsb::kMaxAircraft];
+    size_t count = 0;
+    const uint8_t fields = radar::aircraftShow();
+    for (size_t i = 0; i < s_item_count; ++i) {
+      const Aircraft& plane = s_planes[s_items[i].index];
+      if (!plane.hex || plane.non_icao || (!((fields & radar::kShowType) && plane.type[0]) &&
+                         !((fields & radar::kShowAltitude) && plane.alt[0]))) continue;
+      eligible[count++] = i;
+    }
+    std::sort(eligible, eligible + count, [](size_t a, size_t b) {
+      const int da = distSqFromCenter(s_items[a].x, s_items[a].y);
+      const int db = distSqFromCenter(s_items[b].x, s_items[b].y);
+      if (da != db) return da < db;
+      return s_planes[s_items[a].index].hex < s_planes[s_items[b].index].hex;
+    });
+    uint32_t nearest[services::adsb::kMaxAircraft];
+    for (size_t i = 0; i < count; ++i) nearest[i] = s_planes[s_items[eligible[i]].index].hex;
+    uint32_t selected = s_adaptive.select(nearest, count, now, s_detail_steps != 0);
+    for (unsigned step = 1; step < s_detail_steps; ++step) {
+      selected = s_adaptive.select(nearest, count, now, true);
+    }
+    size_t selected_item = s_item_count;
+    for (size_t i = 0; i < s_item_count; ++i) {
+      if (selected && s_planes[s_items[i].index].hex == selected) {
+        selected_item = i;
+        s_items[i].selected = true;
+      } else if (i >= emergencies) {
+        layoutTag(i, false);
+      }
+    }
+    if (selected_item < s_item_count) {
+      const PlaneItem previous = s_items[selected_item];
+      if (!layoutTag(selected_item, true)) {
+        if (selected_item < emergencies) s_items[selected_item] = previous;
+        else layoutTag(selected_item, false);
+        const Aircraft& plane = s_planes[previous.index];
+        char hex[7];
+        snprintf(hex, sizeof(hex), "%06lx", static_cast<unsigned long>(plane.hex));
+        snprintf(s_detail, sizeof(s_detail), "%s  %s  %s",
+                 previous.show_squawk || ((fields & radar::kShowCallsign) && plane.callsign[0])
+                     ? plane.callsign : hex,
+                 fields & radar::kShowType ? plane.type : "",
+                 fields & radar::kShowAltitude ? plane.alt : "");
+      }
+    }
+  }
+  s_detail_steps = 0;
+  s_tag_side_count = 0;
+  for (size_t i = 0; i < s_item_count; ++i) {
+    const Aircraft& plane = s_planes[s_items[i].index];
+    if (plane.hex && s_items[i].side >= 0) {
+      s_tag_sides[s_tag_side_count++] = {plane.hex, s_items[i].side};
+    }
+  }
 }
 
 // ------------------------------------------------------------------ frame build
@@ -549,6 +654,13 @@ Rect centredRect(int cx, int cy, int w, int h) {
  * Choose which map labels to show: most important first, skipping any that
  * would print over another label, the centre mark or the range label.
  */
+bool overlapsTopPills(const Rect& rect, int text_h) {
+  return (s_clock_visible &&
+          rectsOverlap(rect, centredRect(kCx, kClockY, kClockWidth, text_h + 4))) ||
+         (s_weather_label[0] &&
+          rectsOverlap(rect, centredRect(kCx, kWeatherY, kWeatherWidth, text_h + 4)));
+}
+
 void placeMapLabels() {
   s_map_label_count = 0;
   static map::LabelCandidate candidates[48];
@@ -589,7 +701,9 @@ void placeMapLabels() {
         distSqFromCenter(r.x + r.w, r.y + r.h) > reach * reach) {
       continue;
     }
-    bool clash = false;
+    // Reserve the top rows in the cached candidate layout.
+    bool clash = rectsOverlap(r, centredRect(kCx, kClockY, kClockWidth, text_h + 4)) ||
+                 rectsOverlap(r, centredRect(kCx, kWeatherY, kWeatherWidth, text_h + 4));
     for (size_t t = 0; t < taken_count && !clash; ++t) {
       clash = rectsOverlap(r, taken[t]);
     }
@@ -636,16 +750,52 @@ void sortItemsNearFirst() {
   }
 }
 
+void prepareExtras(const Projection& projection, uint32_t now) {
+  using namespace services::weather;
+  s_clock_visible = services::device::showClock();
+  if (s_clock_visible) services::extras::formatTime(time(nullptr), s_clock);
+  const Mode mode = s_weather_page ? Mode::History
+      : available() && services::device::showWeather() ? Mode::Latest : Mode::Off;
+  s_weather = snapshot({projection.center_lat, projection.center_lon,
+                         radar::rangeCurrent().outer_km}, mode, now);
+  s_weather_label[0] = '\0';
+  using State = services::weather::State;
+  if (s_weather.state == State::Loading) {
+    snprintf(s_weather_label, sizeof(s_weather_label), "Weather loading");
+  } else if (s_weather.state == State::Unavailable) {
+    snprintf(s_weather_label, sizeof(s_weather_label), "Weather unavailable");
+  } else if (s_weather_page && s_weather.time) {
+    char frame_clock[6];
+    services::extras::formatTime(s_weather.time, frame_clock);
+    snprintf(s_weather_label, sizeof(s_weather_label), "Rain %s%s", frame_clock,
+             s_weather.state == State::Stale ? "  stale" : "");
+  } else if (s_weather.state == State::Stale) {
+    snprintf(s_weather_label, sizeof(s_weather_label), "Weather stale");
+  }
+
+  s_sweep_visible = !s_weather_page && services::device::showSweep();
+  if (s_sweep_visible) {
+    constexpr unsigned long kSweepPeriodMs = 9000;
+    const float heading = ((now % kSweepPeriodMs) * (360.0f / kSweepPeriodMs) - 90.0f) * kDegToRad;
+    const float tail = heading - 32.0f * kDegToRad;
+    s_sweep_head = {cosf(heading), sinf(heading)};
+    s_sweep_tail = {cosf(tail), sinf(tail)};
+  }
+}
+
 void buildFrame() {
   buildTicks();
   refreshStaticLayer();
   s_tag_line_h = fontHeight(kTagFont) - 2;
 
   unsigned long base_ms = 0;
-  const size_t n = services::adsb::snapshotAircraft(
+  size_t n = s_weather_page ? 0 : services::adsb::snapshotAircraft(
       s_planes, services::adsb::kMaxAircraft, &base_ms);
   const bool military_only = radar::militaryOnly();
   const Projection proj = currentProjection();
+  prepareExtras(proj, millis());
+  const unsigned long frame_age = millis() - base_ms;
+  if (base_ms == 0 || frame_age > config::kAdsbStaleMs) n = 0;
 
   const float outer_km = radar::rangeCurrent().outer_km;
   const float inside_km =
@@ -659,6 +809,7 @@ void buildFrame() {
 
   for (size_t i = 0; i < n; ++i) {
     const Aircraft& plane = s_planes[i];
+    if (plane.pos_age_ms > config::kAdsbStaleMs - frame_age) continue;
     if (military_only && !plane.military && plane.emergency == 0) {
       continue;  // filter toggled since this list was fetched
     }
@@ -672,7 +823,7 @@ void buildFrame() {
     proj.toKm(lat, lon, &dx_km, &dy_km);
     const float dist_km = sqrtf(dx_km * dx_km + dy_km * dy_km);
     const uint16_t color =
-        plane.military ? pal().military : altitudeColor(plane.alt_ft);
+        plane.military ? kMilitaryGold : altitudeColor(plane.alt_ft);
 
     if (dist_km > inside_km) {
       if (dist_km < 0.01f) {
@@ -689,6 +840,16 @@ void buildFrame() {
 
     PlaneItem& item = s_items[s_item_count++];
     item.index = static_cast<uint8_t>(i);
+    item.selected = false;
+    item.role = services::adsb::aircraftRole(plane, services::device::aircraftOverrides(true),
+                                             services::device::aircraftOverrides(false));
+    item.side = -1;
+    for (size_t j = 0; j < s_tag_side_count; ++j) {
+      if (s_tag_sides[j].hex == plane.hex) {
+        item.side = s_tag_sides[j].side;
+        break;
+      }
+    }
     item.color = color;
     item.x = static_cast<int16_t>(kCx + lroundf(dx_km * proj.px_per_km));
     item.y = static_cast<int16_t>(kCy - lroundf(dy_km * proj.px_per_km));
@@ -758,6 +919,8 @@ void buildFrame() {
   const unsigned long since_data = now - (base_ms != 0 ? base_ms : s_first_frame_ms);
   if (s_notice != nullptr) {
     s_badge = s_notice;
+  } else if (s_weather_page) {
+    s_badge = nullptr;
   } else if (since_data > config::kAdsbStaleMs) {
     s_badge = "NO DATA";
   } else if (any_emergency) {
@@ -776,6 +939,8 @@ void buildFrame() {
     addObstacle(kCx + sign * radar::kCardinalRadius, kCy, 26, 24);
   }
   addObstacle(kCx, kCy, 14, 14);
+  if (s_clock_visible) addObstacle(kCx, kClockY, kClockWidth, small_h + 4);
+  if (s_weather_label[0]) addObstacle(kCx, kWeatherY, kWeatherWidth, small_h + 4);
   addObstacle(kCx + kScaleLabelRadius, kCy,
               textWidth(s_scale_label, UiFont::kSmall14) + 8, small_h);
   if (s_badge != nullptr) {
@@ -788,18 +953,77 @@ void buildFrame() {
   }
 
   sortItemsNearFirst();
-  for (size_t i = 0; i < s_item_count; ++i) {
-    layoutTag(i);
-  }
+  layoutAircraftLabels(millis());
 
   s_frame_valid = true;
 }
 
 // --------------------------------------------------------------- strip drawing
 
+void drawWeather() {
+  using namespace services::weather;
+  if (!s_weather.pixels) return;
+  const uint32_t opacity = s_weather_page ? 21 : 14;
+  for (int y = std::max(s_by, kCy - kRingR); y < std::min(s_by + kBandH, kCy + kRingR + 1); ++y) {
+    const int dy = y - kCy;
+    const int half = isqrt32(kRingR * kRingR - dy * dy);
+    const auto* row = s_weather.pixels + (y / kStep) * kSide;
+    auto* out = s_px + (y - s_by) * kW;
+    for (int x = kCx - half; x <= kCx + half;) {
+      const int cell = x / kStep;
+      const int end = std::min((cell + 1) * kStep, kCx + half + 1);
+      const uint16_t color = row[cell];
+      if (color) {
+        for (; x < end; ++x) out[x] = swap16(mix565(swap16(out[x]), color, opacity));
+      }
+      x = end;
+    }
+  }
+}
+
+void drawSweep() {
+  if (!s_sweep_visible) return;
+  constexpr uint16_t kGreen = radar::rgb565(63, 220, 121);
+  // Clip each row to the circular scope and to the two edges of the wedge.
+  // The cross products give a continuous falloff between the edges.
+  const int y0 = std::max(kCy - kRingR, s_by);
+  const int y1 = std::min(kCy + kRingR, s_by + kBandH - 1);
+  for (int y = y0; y <= y1; ++y) {
+    const int dy = y - kCy;
+    const int half = isqrt32(kRingR * kRingR - dy * dy);
+    int left = -half;
+    int right = half;
+    const auto clip = [&](float slope, float offset) {
+      if (slope > 0.0001f) {
+        left = std::max(left, static_cast<int>(ceilf(-offset / slope)));
+      } else if (slope < -0.0001f) {
+        right = std::min(right, static_cast<int>(floorf(-offset / slope)));
+      } else if (offset < 0.0f) {
+        right = left - 1;
+      }
+    };
+    clip(s_sweep_head.y, -s_sweep_head.x * dy);
+    clip(-s_sweep_tail.y, s_sweep_tail.x * dy);
+    float head = s_sweep_head.y * left - s_sweep_head.x * dy;
+    float tail = s_sweep_tail.x * dy - s_sweep_tail.y * left;
+    for (int x = left; x <= right; ++x) {
+      if (head + tail > 0.0f) {
+        const float fade = std::min(1.0f, std::max(0.0f, tail / (head + tail)));
+        blendPx(kCx + x, y, kGreen, static_cast<uint32_t>(12.0f * fade * fade + 0.5f));
+      }
+      head += s_sweep_head.y;
+      tail -= s_sweep_tail.y;
+    }
+  }
+  thinLine(kCx, kCy, kCx + lroundf(s_sweep_head.x * kRingR),
+           kCy + lroundf(s_sweep_head.y * kRingR), {kGreen, 20, false}, kRingR);
+}
+
 void drawGrid() {
   s_band.fillScreen(pal().bezel);
   fillDisc(kCx, kCy, kRingR, pal().scope);
+  drawWeather();
+  drawSweep();
   map::drawLines();
 
   // Crosshair first so the rings cross over it cleanly.
@@ -835,6 +1059,8 @@ void drawRunways() {
   }
   for (size_t i = 0; i < s_runway_label_count; ++i) {
     const runway::Label& l = s_runway_labels[i];
+    const int h = fontHeight(UiFont::kSmall14);
+    if (overlapsTopPills(centredRect(l.x, l.y - h / 2, textWidth(l.ident, UiFont::kSmall14), h), h)) continue;
     drawText(l.ident, l.x, l.y, UiFont::kSmall14, pal().runway_label,
              textdatum_t::bottom_center);
   }
@@ -880,6 +1106,10 @@ void drawPill(const char* text, int x, int y, uint16_t back, uint16_t fore) {
 }
 
 void drawScaleAndBadge() {
+  constexpr uint16_t kInk = radar::rgb565(15, 23, 32);
+  constexpr uint16_t kWhite = radar::rgb565(244, 249, 252);
+  if (s_clock_visible) drawPill(s_clock, kCx, kClockY, kInk, kWhite);
+  if (s_weather_label[0]) drawPill(s_weather_label, kCx, kWeatherY, kInk, kWhite);
   // Range label on the east spoke, between ring 3 and the outer ring.
   drawPill(s_scale_label, kCx + kScaleLabelRadius, kCy, pal().scope,
            pal().scale);
@@ -933,7 +1163,19 @@ void drawSymbols() {
         ring(item.x, item.y, radar::kAircraftHalfPx + 13, 10, pal().military, 18);
       }
     } else if (plane.military) {
-      ring(item.x, item.y, radar::kAircraftHalfPx + 3, 10, pal().military, 26);
+      const int r = radar::kAircraftHalfPx + 3;
+      wideLine(item.x, item.y - r, item.x + r, item.y, 1, kMilitaryGold);
+      wideLine(item.x + r, item.y, item.x, item.y + r, 1, kMilitaryGold);
+      wideLine(item.x, item.y + r, item.x - r, item.y, 1, kMilitaryGold);
+      wideLine(item.x - r, item.y, item.x, item.y - r, 1, kMilitaryGold);
+    } else if (item.role != services::adsb::Role::Other) {
+      const bool police = item.role == services::adsb::Role::Police;
+      drawText(police ? "P" : "+", item.x, item.y - radar::kAircraftHalfPx,
+               kTagFont, police ? radar::rgb565(45, 130, 255) : radar::rgb565(0, 175, 155),
+               textdatum_t::middle_center);
+    }
+    if (item.selected && !plane.emergency) {
+      ring(item.x, item.y, radar::kAircraftHalfPx + 7, 14, pal().callsign);
     }
   }
 }
@@ -1007,6 +1249,7 @@ void renderBand(int band) {
   drawCompassLabels();
   drawSymbols();
   drawTags();
+  if (s_detail[0]) drawPill(s_detail, kCx, kDetailY, pal().tag_back, pal().callsign);
 }
 
 /**
@@ -1060,6 +1303,12 @@ bool radarDisplayInit() {
 }
 
 void radarDisplayHidden() { s_frame_valid = false; }
+
+void radarDisplayAdvanceDetail() {
+  if (!s_weather_page && s_adaptive.compact()) ++s_detail_steps;
+}
+
+void radarDisplaySetWeatherPage(bool enabled) { s_weather_page = enabled; }
 
 void radarDisplaySetNotice(const char* text) { s_notice = text; }
 

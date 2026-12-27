@@ -4,14 +4,18 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <atomic>
 
 #include "config.h"
 #include "hardware/display.h"
 #include "services/adsb_client.h"
 #include "services/boot_guard.h"
 #include "services/device_settings.h"
+#include "services/firmware_update.h"
 #include "services/map_store.h"
 #include "services/radar_location.h"
+#include "services/radar_extras.h"
+#include "services/weather.h"
 #include "services/web_ui.h"
 #include "services/wifi_setup.h"
 #include "ui/radar_display.h"
@@ -22,16 +26,42 @@
 namespace {
 
 bool g_radar_visible = false;
+bool g_weather_page = false;
+services::extras::Taps g_taps;
+
+void updateWeatherRequest() {
+  const bool online = WiFi.status() == WL_CONNECTED && !services::web::updateInProgress();
+  using services::weather::Mode;
+  const Mode mode = !g_radar_visible ? Mode::Off
+      : g_weather_page ? Mode::History
+      : services::device::showWeather() ? Mode::Latest : Mode::Off;
+  services::weather::request({static_cast<float>(services::location::lat()),
+                              static_cast<float>(services::location::lon()),
+                              ui::radar::rangeCurrent().outer_km}, mode, online);
+}
+std::atomic<bool> g_fetch_paused{false};
 unsigned long g_wifi_down_since = 0;
 unsigned long g_last_reconnect_ms = 0;
 unsigned long g_last_redraw_ms = 0;
+
+bool radarRedrawDue() {
+  constexpr unsigned long kSweepFrameIntervalMs = 50;
+  const bool animate = !g_weather_page && services::device::showSweep();
+  const unsigned long interval = animate ? kSweepFrameIntervalMs : config::kRadarRedrawIntervalMs;
+  const unsigned long now = millis();
+  if (now - g_last_redraw_ms < interval) return false;
+  g_last_redraw_ms = now;
+  return true;
+}
 /** While non-zero, the "Connected / web address" screen stays up until this time. */
 unsigned long g_info_screen_until_ms = 0;
 
 /** After joining Wi-Fi at boot: show where the web page lives for a moment. */
 void showConnectedInfo() {
+  bootButtonClearTaps();
+  g_taps.pending = false;
   ui::radarDisplayHidden();
-  statusScreenConnected(WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
+  statusScreenConnected(WiFi.localIP().toString().c_str(),
                         services::device::httpPort());
   g_radar_visible = false;
   g_info_screen_until_ms = millis() + config::kConnectedScreenMs;
@@ -45,8 +75,10 @@ void showRadarIfConnected() {
     g_radar_visible = false;
     return;
   }
-  ui::radarDisplayDraw();
   g_radar_visible = true;
+  updateWeatherRequest();
+  ui::radarDisplayDraw();
+  g_last_redraw_ms = millis();
 }
 
 void onRangeTap() {
@@ -56,17 +88,47 @@ void onRangeTap() {
   Serial.printf("Range: %s (outer ~%.0f km)\n", range_label,
                 ui::radar::rangeCurrent().outer_km);
 
-  services::adsb::requestRefresh();
-  if (g_radar_visible && WiFi.status() == WL_CONNECTED) {
+  services::adsb::syncFetchSettings();
+  updateWeatherRequest();
+  if (!services::weather::available() && g_radar_visible && WiFi.status() == WL_CONNECTED) {
     ui::radarDisplayDraw();
+    g_last_redraw_ms = millis();
+  }
+}
+
+void applyTap(services::extras::TapAction action) {
+  using services::extras::TapAction;
+  if (action == TapAction::Range) onRangeTap();
+  if (action == TapAction::Page) {
+    g_weather_page = !g_weather_page;
+    ui::radarDisplaySetWeatherPage(g_weather_page);
+    updateWeatherRequest();
   }
 }
 
 void handleBootButton() {
   bootButtonPollLongPress();
-  if (bootButtonConsumeTap()) {
-    onRangeTap();
+  uint32_t released = 0;
+  uint32_t held = 0;
+  while (bootButtonConsumeTap(released, held)) {
+    if (services::web::consumeUpdateTap(released - held, held)) {
+      g_taps.pending = false;
+      continue;
+    }
+    if (held >= 700) {
+      applyTap(g_taps.tick(released, false));
+      if (g_radar_visible && !g_weather_page) ui::radarDisplayAdvanceDetail();
+      continue;
+    }
+    if (g_info_screen_until_ms) {
+      g_info_screen_until_ms = 0;
+      g_taps.pending = false;
+      bootButtonClearTaps();
+      return;
+    }
+    applyTap(g_taps.release(released, services::weather::available()));
   }
+  applyTap(g_taps.tick(millis(), wifiBootButtonPressed()));
 }
 
 // ADS-B fetch runs on its own task: the HTTPS request blocks for ~1-2 s, and
@@ -75,12 +137,8 @@ void handleBootButton() {
 // lock; the render loop reads a snapshot.
 void adsbFetchTask(void*) {
   for (;;) {
-    if (WiFi.status() == WL_CONNECTED && !services::web::updateInProgress() &&
-        !services::boot::skipFetch()) {
-      services::adsb::fetchUpdate(services::location::lat(),
-                                  services::location::lon(),
-                                  ui::radar::fetchRadiusKm(),
-                                  ui::radar::militaryOnly());
+    if (WiFi.status() == WL_CONNECTED && !g_fetch_paused.load() && !services::web::updateInProgress()) {
+      services::adsb::fetchUpdate();
     }
     // Sleeps the poll interval, or wakes early when a setting changed.
     services::adsb::waitForNextFetch(config::kAdsbFetchIntervalMs);
@@ -105,7 +163,7 @@ void setup() {
   statusScreenBoot(config::kFirmwareVersion,
                    services::boot::safeMode() ? "Safe mode" : nullptr);
   // Grab the strip buffer while the heap is still unfragmented.
-  ui::radarDisplayInit();
+  services::update::setDisplayReady(ui::radarDisplayInit());
   // The saved location first: the map store picks the map nearest to it.
   services::location::init();
   services::mapstore::init();
@@ -116,21 +174,45 @@ void setup() {
     statusScreenPortal();
   }
   ui::radar::rangeInit();
+  services::weather::init();
+  // SNTP tracks UTC. The saved POSIX rule controls local formatting.
+  configTzTime(services::extras::timezoneRule(services::device::ukTimezone()),
+               "pool.ntp.org", "time.nist.gov");
   services::adsb::init();
 
-  if (wifiSetupConnect()) {
-    showConnectedInfo();
-  }
+  if (wifiSetupConnect()) showConnectedInfo();
+  bootButtonClearTaps();
 
   // Start the background ADS-B fetch. On the dual-core S3 it runs on core 0,
   // away from the render loop on core 1; the C3 has a single core.
-  xTaskCreatePinnedToCore(adsbFetchTask, "adsb", 16384, nullptr, 1, nullptr, 0);
+  g_fetch_paused.store(services::boot::skipFetch());
+  if (!services::adsb::initFetchSettings() ||
+      xTaskCreatePinnedToCore(adsbFetchTask, "adsb", 16384, nullptr, 1, nullptr, 0) != pdPASS) {
+    Serial.println("Unable to start ADS-B task");
+  }
 }
 
 void loop() {
   services::boot::loop();
   handleBootButton();
   wifiLoop();
+  updateWeatherRequest();
+  services::adsb::syncFetchSettings();
+  services::web::pollUpdateTimeout();
+  g_fetch_paused.store(services::boot::skipFetch());
+  static bool showing_update_prompt = false;
+  if (services::web::updateAwaitingTap()) {
+    if (!showing_update_prompt) {
+      ui::radarDisplayHidden();
+      statusScreenUpdateConfirm();
+      showing_update_prompt = true;
+      g_radar_visible = false;
+      g_info_screen_until_ms = 0;
+    }
+    delay(10);
+    return;
+  }
+  showing_update_prompt = false;
 
   // Wherever the location was changed from (web page, setup form, reset),
   // switch to the stored map for the new spot.
@@ -150,13 +232,12 @@ void loop() {
 
   if (WiFi.status() != WL_CONNECTED) {
     g_info_screen_until_ms = 0;
-    if (g_radar_visible) {
-      Serial.println("WiFi lost — will reconnect");
-      g_radar_visible = false;
-    }
-
     if (g_wifi_down_since == 0) {
       g_wifi_down_since = millis();
+      if (g_radar_visible) Serial.println("WiFi lost — will reconnect");
+    }
+    if (g_radar_visible && radarRedrawDue()) {
+      ui::radarDisplayRefreshAircraft();
     }
 
     const unsigned long down_ms = millis() - g_wifi_down_since;
@@ -166,6 +247,10 @@ void loop() {
       if (wifiReconnect()) {
         g_wifi_down_since = 0;
         showRadarIfConnected();
+      } else {
+        g_radar_visible = false;
+        statusScreenConnectFailed();
+        updateWeatherRequest();
       }
     }
   } else {
@@ -176,10 +261,7 @@ void loop() {
       }
     } else if (!g_radar_visible) {
       showRadarIfConnected();
-    } else if (millis() - g_last_redraw_ms >= config::kRadarRedrawIntervalMs) {
-      // Redraw at 4 Hz with dead-reckoned positions; the ADS-B fetch runs on
-      // its own task (adsbFetchTask).
-      g_last_redraw_ms = millis();
+    } else if (radarRedrawDue()) {
       ui::radarDisplayRefreshAircraft();
     }
   }

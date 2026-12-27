@@ -41,6 +41,17 @@ void setRotation(long quarter_turns);
 bool invertColors();
 void setInvertColors(bool on);
 
+const char* aircraftOverrides(bool police);
+bool setAircraftOverrides(bool police, const char* list);
+bool showWeather();
+void setShowWeather(bool on);
+bool showSweep();
+void setShowSweep(bool on);
+bool showClock();
+void setShowClock(bool on);
+bool ukTimezone();
+void setUkTimezone(bool uk);
+
 /** Back to defaults (used by the BOOT long-press reset). */
 void reset();
 

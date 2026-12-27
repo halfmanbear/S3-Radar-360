@@ -37,9 +37,11 @@ struct Aircraft {
   uint8_t shape;
   /** Feed database flag (dbFlags bit 0): operated by a military. */
   bool military;
+  bool non_icao;
   /** Emergency squawk: 0 none, else kSquawkHijack / kSquawkRadio / kSquawkGeneral. */
   uint8_t emergency;
   char callsign[9];
+  char registration[17];
   char type[5];
   char alt[12];
 };
@@ -94,16 +96,15 @@ unsigned long lastUpdateMs();
 using PollFn = void (*)();
 void setPollFn(PollFn fn);
 
-/** Ask the fetch task to poll again right away (range / location / filter changed). */
-void requestRefresh();
+/** Main-loop side: publish changed query settings and wake the fetch task. */
+void syncFetchSettings();
 /** Fetch-task side: sleep up to interval_ms, or less if a refresh was requested. */
 void waitForNextFetch(unsigned long interval_ms);
 
-/**
- * Fetch aircraft within fetch_radius_km of center_lat/lon from adsb.fi.
- * With military_only, everything not flagged military is dropped while parsing.
- */
-bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km,
-                 bool military_only);
+/** Prepare the query handoff before starting the fetch task. */
+bool initFetchSettings();
+/** Fetch using the latest query snapshot. */
+bool fetchUpdate();
+void invalidateSnapshot();
 
 }  // namespace services::adsb

@@ -19,30 +19,44 @@
 #include "services/adsb_client.h"
 #include "services/device_settings.h"
 #include "services/radar_location.h"
+#include "services/radar_extras.h"
 #include "services/web_ui.h"
+#include "services/firmware_update.h"
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
 #include "ui/theme.h"
 
 portMUX_TYPE s_boot_mux = portMUX_INITIALIZER_UNLOCKED;
-volatile bool s_boot_tap_pending = false;
+constexpr unsigned kTapQueueSize = 16;
+volatile uint32_t s_tap_times[kTapQueueSize];
+volatile uint32_t s_tap_holds[kTapQueueSize];
+volatile unsigned s_tap_read = 0;
+volatile unsigned s_tap_write = 0;
 volatile bool s_boot_is_down = false;
-volatile unsigned long s_boot_down_ms = 0;
-bool s_long_press_handled = false;
+volatile bool s_reset_pending = false;
+volatile uint32_t s_boot_down_ms = 0;
 bool s_boot_interrupt_attached = false;
 
 void IRAM_ATTR onBootButtonIsr() {
   const bool down = digitalRead(config::kBootPin) == LOW;
-  const unsigned long now = millis();
+  const uint32_t now = millis();
   portENTER_CRITICAL_ISR(&s_boot_mux);
-  if (down) {
+  if (down && !s_boot_is_down) {
     s_boot_is_down = true;
     s_boot_down_ms = now;
-  } else if (s_boot_is_down) {
-    const unsigned long held = now - s_boot_down_ms;
-    if (held >= config::kBootTapMinMs && held < config::kBootResetHoldMs) {
-      s_boot_tap_pending = true;
+  } else if (!down && s_boot_is_down) {
+    const uint32_t held = now - s_boot_down_ms;
+    if (held >= config::kBootResetHoldMs) {
+      s_reset_pending = true;
+    } else if (services::extras::shortPress(held, config::kBootTapMinMs,
+                                            config::kBootResetHoldMs)) {
+      const unsigned next = (s_tap_write + 1) % kTapQueueSize;
+      if (next != s_tap_read) {
+        s_tap_times[s_tap_write] = now;
+        s_tap_holds[s_tap_write] = held;
+        s_tap_write = next;
+      }
     }
     s_boot_is_down = false;
   }
@@ -54,6 +68,8 @@ void initBootButton() {
   if (s_boot_interrupt_attached) {
     return;
   }
+  s_boot_is_down = digitalRead(config::kBootPin) == LOW;
+  s_boot_down_ms = millis();
   attachInterrupt(digitalPinToInterrupt(static_cast<uint8_t>(config::kBootPin)),
                   onBootButtonIsr, CHANGE);
   s_boot_interrupt_attached = true;
@@ -148,7 +164,7 @@ void onPortalParamsSaved() {
     Serial.println("Invalid web server port in portal - keeping previous port");
   }
   services::device::setName(s_param_name.getValue());
-  services::adsb::requestRefresh();
+  services::adsb::syncFetchSettings();
 
   refreshPortalParamValues();
 }
@@ -246,10 +262,10 @@ void resetWifiCredentials() {
 
 void limitTxPower();
 
-void onConfigPortalApStarted(WiFiManager*) {
+void onConfigPortalApStarted(WiFiManager* manager) {
   limitTxPower();
   ui::radarDisplayHidden();
-  statusScreenPortal();
+  statusScreenPortal(manager->getConfigPortalSSID().c_str());
 #ifdef WM_MDNS
   if (MDNS.begin(services::device::hostname())) {
     MDNS.addService("http", "tcp", 80);
@@ -308,6 +324,7 @@ void startLanWebPortal() {
 #endif
   s_lan_routes = true;
   s_wm.startWebPortal();
+  if (s_wm.getWebPortalActive() && s_wm.server) services::update::confirmBoot();
   s_lan_routes = false;
   s_lan_port = port;
   strncpy(s_lan_host, services::device::hostname(), sizeof(s_lan_host) - 1);
@@ -450,6 +467,8 @@ bool openConfigPortal() {
   s_wm.setHttpPort(80);  // the captive portal only works on the default port
   s_lan_routes = false;
   s_wm.startConfigPortal(services::device::setupApName());
+  if (s_wm.getConfigPortalActive() && s_wm.server &&
+      WiFi.softAPIP() != IPAddress(0, 0, 0, 0)) services::update::confirmBoot();
   while (s_wm.getConfigPortalActive()) {
     bootButtonPollLongPress();
     if (s_wm.process()) {
@@ -481,37 +500,32 @@ bool wifiBootButtonPressed() {
 
 void bootButtonInit() { initBootButton(); }
 
-bool bootButtonConsumeTap() {
+bool bootButtonConsumeTap(uint32_t& released, uint32_t& held) {
   portENTER_CRITICAL(&s_boot_mux);
-  const bool tap = s_boot_tap_pending;
+  const bool tap = s_tap_read != s_tap_write;
   if (tap) {
-    s_boot_tap_pending = false;
+    released = s_tap_times[s_tap_read];
+    held = s_tap_holds[s_tap_read];
+    s_tap_read = (s_tap_read + 1) % kTapQueueSize;
   }
   portEXIT_CRITICAL(&s_boot_mux);
   return tap;
 }
 
-void bootButtonPollLongPress() {
-  if (wifiBootButtonPressed()) {
-    portENTER_CRITICAL(&s_boot_mux);
-    if (!s_boot_is_down) {
-      s_boot_is_down = true;
-      s_boot_down_ms = millis();
-    }
-    const unsigned long down_ms = s_boot_down_ms;
-    portEXIT_CRITICAL(&s_boot_mux);
+void bootButtonClearTaps() {
+  portENTER_CRITICAL(&s_boot_mux);
+  s_tap_read = s_tap_write;
+  portEXIT_CRITICAL(&s_boot_mux);
+}
 
-    if (!s_long_press_handled &&
-        millis() - down_ms >= config::kBootResetHoldMs) {
-      s_long_press_handled = true;
-      Serial.println("BOOT held — resetting WiFi");
-      wifiResetCredentialsAndReboot();
-    }
-  } else {
-    portENTER_CRITICAL(&s_boot_mux);
-    s_boot_is_down = false;
-    portEXIT_CRITICAL(&s_boot_mux);
-    s_long_press_handled = false;
+void bootButtonPollLongPress() {
+  portENTER_CRITICAL(&s_boot_mux);
+  const bool reset = s_reset_pending ||
+      (s_boot_is_down && uint32_t(millis() - s_boot_down_ms) >= config::kBootResetHoldMs);
+  portEXIT_CRITICAL(&s_boot_mux);
+  if (reset) {
+    Serial.println("BOOT held — resetting WiFi");
+    wifiResetCredentialsAndReboot();
   }
 }
 

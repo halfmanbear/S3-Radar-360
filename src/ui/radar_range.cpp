@@ -29,6 +29,7 @@ bool s_use_miles = false;
 bool s_show_runways = true;
 bool s_military_only = false;
 uint8_t s_map_layers = ui::map::kToggleDefault;
+bool s_adaptive = true;
 uint8_t s_aircraft_show = kAircraftShowAll;
 
 void saveMilitaryOnly() {
@@ -89,6 +90,7 @@ void rangeInit() {
   s_military_only = s_prefs.getBool(kPrefsMilitaryKey, false);
   s_map_layers = s_prefs.getUChar(kPrefsMapLayersKey, ui::map::kToggleDefault) &
                  ui::map::kToggleAll;
+  s_adaptive = s_prefs.getBool("adaptive", true);
   s_aircraft_show =
       s_prefs.getUChar(kPrefsAircraftShowKey, kAircraftShowAll) & kAircraftShowAll;
   s_prefs.end();
@@ -126,6 +128,17 @@ bool useMiles() { return s_use_miles; }
 bool showRunways() { return s_show_runways; }
 
 bool militaryOnly() { return s_military_only; }
+
+bool adaptiveLabels() { return s_adaptive; }
+
+void setAdaptiveLabels(bool on) {
+  if (on == s_adaptive) return;
+  s_adaptive = on;
+  if (s_prefs.begin(kPrefsNamespace, false)) {
+    s_prefs.putBool("adaptive", on);
+    s_prefs.end();
+  }
+}
 
 uint8_t aircraftShow() { return s_aircraft_show; }
 
@@ -214,8 +227,10 @@ void unitsReset() {
   s_military_only = false;
   s_map_layers = ui::map::kToggleDefault;
   s_aircraft_show = kAircraftShowAll;
+  s_adaptive = true;
   if (s_prefs.begin(kPrefsNamespace, false)) {
     s_prefs.remove(kPrefsAircraftShowKey);
+    s_prefs.remove("adaptive");
     s_prefs.remove(kPrefsMapLayersKey);
     s_prefs.remove(kPrefsMilesKey);
     s_prefs.remove(kPrefsRunwaysKey);

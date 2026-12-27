@@ -1,6 +1,7 @@
 #include "ui/status_screens.h"
 
 #include <Arduino.h>
+#include <lgfx/utility/lgfx_qrcode.h>
 
 #include <cmath>
 #include <cstddef>
@@ -25,7 +26,9 @@ constexpr int kSpinnerDotRadius = 4;
 constexpr int kSpinnerEraseRadius = 7;
 constexpr float kSpinnerStepDeg = 6.0f;
 
-constexpr uint16_t kColorGreen = ui::radar::rgb565(90, 225, 140);
+constexpr uint16_t kColorGreen = ui::radar::rgb565(95, 208, 190);
+constexpr uint16_t kAmber = ui::radar::rgb565(255, 190, 95);
+constexpr uint16_t kSetupBg = ui::radar::rgb565(12, 20, 27);
 constexpr uint16_t kColorDim = ui::radar::rgb565(150, 165, 185);
 
 struct SpinnerDot {
@@ -152,6 +155,46 @@ void drawSpinnerDots() {
   displayPresent();
 }
 
+void drawSetupLabel(const char* text, int y, UiFont font, uint16_t color) {
+  auto& canvas = displayCanvas();
+  canvas.setFont(uiFont(fitFont(text, font)));
+  canvas.setTextSize(1);
+  canvas.setTextColor(color, kSetupBg);
+  canvas.drawString(text, kCenterX, y);
+}
+
+void drawQrScreen(const char* title, const char* payload, const char* line,
+                  const char* fallback) {
+  auto& canvas = displayCanvas();
+  canvas.fillScreen(kSetupBg);
+  canvas.setTextDatum(textdatum_t::middle_center);
+  drawSetupLabel(title, 58, UiFont::kBody22, kColorGreen);
+
+  // LovyanGFX's encoder, with exactly four white modules on each side.
+  constexpr int kVersion = 4;
+  constexpr int kModule = 4;
+  constexpr int kQuiet = 4;
+  uint8_t modules[((4 * kVersion + 17) * (4 * kVersion + 17) + 7) / 8]{};
+  QRCode qr{};
+  if (lgfx_qrcode_initText(&qr, modules, kVersion, ECC_LOW, payload) == 0) {
+    const int side = (qr.size + 2 * kQuiet) * kModule;
+    const int x0 = kCenterX - side / 2;
+    const int y0 = kCenterY - side / 2;
+    canvas.fillRect(x0, y0, side, side, uint16_t{0xffff});
+    for (int y = 0; y < qr.size; ++y) {
+      for (int x = 0; x < qr.size; ++x) {
+        if (lgfx_qrcode_getModule(&qr, x, y)) {
+          canvas.fillRect(x0 + (x + kQuiet) * kModule, y0 + (y + kQuiet) * kModule,
+                          kModule, kModule, config::kColorBlack);
+        }
+      }
+    }
+  }
+  drawSetupLabel(line, 280, UiFont::kCardinal20, config::kTextOnBlack);
+  drawSetupLabel(fallback, 307, UiFont::kSmall14, kColorDim);
+  displayPresent();
+}
+
 }  // namespace
 
 void statusScreenConnectingBegin(const char* ssid) {
@@ -180,31 +223,14 @@ void statusScreenConnectingTick() {
   drawSpinnerDots();
 }
 
-void statusScreenConnected(const char* ssid, const char* ip, uint16_t http_port) {
+void statusScreenConnected(const char* ip, uint16_t http_port) {
   char url[40];
-  char host[64];
   if (http_port == 80) {
-    snprintf(url, sizeof(url), "%s", ip);
-    snprintf(host, sizeof(host), "%s", services::device::hostUrl());
+    snprintf(url, sizeof(url), "http://%s", ip);
   } else {
-    snprintf(url, sizeof(url), "%s:%u", ip, static_cast<unsigned>(http_port));
-    snprintf(host, sizeof(host), "%s:%u", services::device::hostUrl(),
-             static_cast<unsigned>(http_port));
+    snprintf(url, sizeof(url), "http://%s:%u", ip, static_cast<unsigned>(http_port));
   }
-  strncpy(s_connecting_ssid, (ssid != nullptr && ssid[0] != '\0') ? ssid : "Wi-Fi",
-          sizeof(s_connecting_ssid) - 1);
-  s_connecting_ssid[sizeof(s_connecting_ssid) - 1] = '\0';
-  fitSsidLine();
-
-  const TextLine lines[] = {
-      {"Connected", UiFont::kTitle26, kColorGreen},
-      {s_ssid_line, UiFont::kBody22, config::kTextOnBlack},
-      {"", UiFont::kSmall14, kColorDim},
-      {"Web page:", UiFont::kCardinal20, kColorDim},
-      {url, UiFont::kTitle26, config::kTextOnBlack},
-      {host, fitFont(host, UiFont::kCardinal20), kColorDim},
-  };
-  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
+  drawQrScreen("Open radar settings", url, url, "Tap to return to radar");
   s_connecting_text_drawn = false;
 }
 
@@ -222,35 +248,45 @@ void statusScreenBoot(const char* version, const char* notice) {
   s_connecting_text_drawn = false;
 }
 
-void statusScreenPortal() {
-  const uint16_t fg = config::kTextOnYellow;
-  const TextLine lines[] = {
-      {"Wi-Fi setup", UiFont::kTitle26, fg},
-      {"1. Join network:", UiFont::kBody22, fg},
-      {services::device::setupApName(), UiFont::kTitle26, fg},
-      {"2. Open in browser:", UiFont::kBody22, fg},
-      {"192.168.4.1", UiFont::kTitle26, fg},
-  };
-  drawTextBlock(config::kColorYellow, lines, sizeof(lines) / sizeof(lines[0]));
+void statusScreenPortal(const char* active_ssid) {
+  if (!active_ssid || !*active_ssid) {
+    const TextLine lines[] = {
+        {"Wi-Fi setup", UiFont::kTitle26, kColorGreen},
+        {"Starting hotspot...", UiFont::kBody22, kColorDim},
+    };
+    drawTextBlock(kSetupBg, lines, sizeof(lines) / sizeof(lines[0]));
+    return;
+  }
+  // The generated setup SSID uses only letters, digits and a hyphen.
+  char payload[64];
+  snprintf(payload, sizeof(payload), "WIFI:T:nopass;S:%s;;", active_ssid);
+  drawQrScreen("Join Wi-Fi", payload, active_ssid, "Then open 192.168.4.1");
 }
 
 void statusScreenConnectFailed() {
-  const uint16_t fg = config::kTextOnYellow;
   const TextLine lines[] = {
-      {"Could not connect", UiFont::kTitle26, fg},
-      {"Check Wi-Fi password", UiFont::kBody22, fg},
-      {"and signal strength.", UiFont::kBody22, fg},
-      {config::kWifiResetHint, UiFont::kBody22, fg},
-      {"to reset Wi-Fi", UiFont::kBody22, fg},
+      {"Could not connect", UiFont::kCardinal20, kAmber},
+      {"Check Wi-Fi password", UiFont::kBody22, config::kTextOnBlack},
+      {"and signal strength.", UiFont::kBody22, config::kTextOnBlack},
+      {config::kWifiResetHint, UiFont::kBody22, kColorDim},
+      {"to reset Wi-Fi", UiFont::kBody22, kColorDim},
   };
-  drawTextBlock(config::kColorYellow, lines, sizeof(lines) / sizeof(lines[0]));
+  drawTextBlock(kSetupBg, lines, sizeof(lines) / sizeof(lines[0]));
 }
 
 void statusScreenWifiReset() {
-  const uint16_t fg = config::kTextOnYellow;
   const TextLine lines[] = {
-      {"Wi-Fi reset", UiFont::kTitle26, fg},
-      {"Restarting...", UiFont::kBody22, fg},
+      {"Wi-Fi reset", UiFont::kTitle26, kColorGreen},
+      {"Restarting...", UiFont::kBody22, config::kTextOnBlack},
   };
-  drawTextBlock(config::kColorYellow, lines, sizeof(lines) / sizeof(lines[0]));
+  drawTextBlock(kSetupBg, lines, sizeof(lines) / sizeof(lines[0]));
+}
+
+
+void statusScreenUpdateConfirm() {
+  const TextLine lines[] = {
+      {"Firmware update", UiFont::kTitle26, kAmber},
+      {"Tap the button to confirm", UiFont::kBody22, config::kTextOnBlack},
+  };
+  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
 }

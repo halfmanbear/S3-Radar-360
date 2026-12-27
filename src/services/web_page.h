@@ -81,6 +81,10 @@ input[type=file]{max-width:100%;color:var(--dim)}
   <label class="sw"><input type="checkbox" data-k="runways"><span></span></label></div>
  <div class="row"><div>Distances in miles</div>
   <label class="sw"><input type="checkbox" data-k="miles"><span></span></label></div>
+ <div class="row"><div>Adaptive labels<small>Hold the radar button for 0.7–3 seconds to advance detail in crowded traffic.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
+ <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input id="police_ids" maxlength="192"></div>
+ <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input id="medical_ids" maxlength="192"></div>
+ <div style="font-size:12px;color:var(--dim)">UK police (UKP) and air ambulance (HLE) callsigns are detected automatically. These lists are optional.</div>
  <div class="row"><div>Callsign</div><label class="sw"><input type="checkbox" data-abit="1"><span></span></label></div>
  <div class="row"><div>Aircraft type</div><label class="sw"><input type="checkbox" data-abit="2"><span></span></label></div>
  <div class="row"><div>Altitude</div><label class="sw"><input type="checkbox" data-abit="4"><span></span></label></div>
@@ -90,7 +94,7 @@ input[type=file]{max-width:100%;color:var(--dim)}
   <div style="color:var(--dim);font-size:13px;margin-bottom:4px">Aircraft colour by altitude (feet)</div>
   <div id="altbar" style="height:14px;border-radius:7px;border:1px solid var(--line)"></div>
   <div id="altticks" style="position:relative;height:1.5em;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"></div>
-  <div style="font-size:12px;color:var(--dim)"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff4030;vertical-align:-1px" id="mildot"></span> military
+  <div style="font-size:12px;color:var(--dim)"><span style="color:#ebb12d">◆</span> military &nbsp; <b style="color:#2d82ff">P</b> police &nbsp; <b style="color:#00af9b">+</b> medical
    &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#a5afbe;vertical-align:-1px"></span> altitude unknown</div>
  </div>
  <div id="altoff" style="display:none;margin-top:10px;font-size:13px;color:var(--dim)">This theme draws all aircraft in one colour.</div>
@@ -140,6 +144,10 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <h2>Screen</h2>
  <div class="row"><div>Brightness</div>
   <input type="range" id="brightness" min="5" max="255"></div>
+ <div class="row" id="weatherrow" style="display:none"><div>Show latest weather<small>Double-tap the radar button within 300 ms to switch pages. Weather data by <a href="https://www.rainviewer.com/">RainViewer</a>.</small></div><label class="sw"><input type="checkbox" data-k="weather"><span></span></label></div>
+ <div class="row"><label for="sweep">Radar sweep</label><label class="sw"><input type="checkbox" id="sweep" data-k="sweep"><span></span></label></div>
+ <div class="row"><label for="clock">Clock</label><label class="sw"><input type="checkbox" id="clock" data-k="clock"><span></span></label></div>
+ <div class="row"><label for="timezone">Timezone</label><select id="timezone"><option value="utc">UTC</option><option value="uk">UK (GMT/BST)</option></select></div>
  <div class="row"><label for="rotation">Rotation</label>
   <select id="rotation"><option value="0">0&deg;</option><option value="1">90&deg;</option><option value="2">180&deg;</option><option value="3">270&deg;</option></select></div>
  <div class="row"><div>Invert colours<small>If the picture looks like a negative</small></div>
@@ -162,10 +170,11 @@ input[type=file]{max-width:100%;color:var(--dim)}
 </div>
 <div class="card" id="fwcard" hidden>
  <h2>Firmware update</h2>
- <div style="color:var(--dim)">Installed version: <span id="ver">&hellip;</span></div>
- <div class="acts"><input type="file" id="fwfile" accept=".bin"><button class="pri" id="fwgo">Install update</button></div>
- <div id="fwnote" style="min-height:1.4em;margin-top:8px;color:var(--acc)"></div>
- <small style="display:block;color:var(--dim)">Choose the release file ending in <b>-update.bin</b>. Wi-Fi, location, settings and the map are kept.</small>
+ <div>Installed <span id="ver">&hellip;</span> · Latest stable <span id="latestver">—</span></div>
+ <div class="acts"><button id="fwcheck">Check for updates</button><button class="pri" id="fwgo" disabled>Install update</button></div>
+ <div class="acts"><input type="file" id="fwfile" accept=".pru"><button id="fwupload">Upload update file</button></div>
+ <div id="fwnote" role="status" style="min-height:1.4em;margin-top:8px"></div>
+ <small>Use the .pru package for your board. Tap the radar button when prompted.</small>
 </div>
 </div>
 </main>
@@ -187,10 +196,10 @@ function fill(s){
   $('hostinfo').textContent='Address: '+s.host+(s.port===80?'':':'+s.port);
   document.querySelectorAll('input[data-bit]').forEach(c=>c.checked=!!(s.map_layers&+c.dataset.bit));
   $('ver').textContent=s.version;fillTheme(s);
+  for(const k of ['police_ids','medical_ids']) if(document.activeElement!==$(k)) $(k).value=s[k];
   document.querySelectorAll('input[data-abit]').forEach(c=>c.checked=!!(s.ac_show&+c.dataset.abit));
   // Altitude key: the same colour stops the radar uses, on a linear scale.
   const cur=s.themes.find(t=>t.id===s.theme),k=s.alt_key,top=k[k.length-1][0];
-  if(cur)$('mildot').style.background=cur.colors[13];
   $('altkey').style.display=cur&&cur.alt?'':'none';$('altoff').style.display=cur&&cur.alt?'none':'';
   $('altbar').style.background='linear-gradient(90deg,'+k.map(e=>e[1]+' '+(e[0]*100/top).toFixed(1)+'%').join(',')+')';
   const tk=$('altticks');tk.textContent='';
@@ -205,7 +214,7 @@ function fill(s){
     ' · '+kb(m.free)+' free of '+kb(m.capacity);
   fillPlaces(s);
   $('mapdel').style.display=m.present?'':'none';
-  const age=s.data_age_s<0?'waiting for data':(s.data_age_s>30?'no data for '+s.data_age_s+' s':'live');
+  const age=s.data_age_s<0?'waiting for data':(s.data_age_s>30?'stale data · '+s.data_age_s+' s since last update':'live');
   $('stat').textContent=s.aircraft+' in range · '+s.beyond+' beyond · '+age+(s.mil?' · military only':'')+
     (s.health.source!=='adsb.fi'?' · backup feed '+s.health.source:'');
   // Emergency banner and device health.
@@ -234,7 +243,8 @@ function fill(s){
   s.ranges.forEach((label,i)=>{const b=document.createElement('button');b.textContent=label;
     if(i===s.range)b.className='on';b.onclick=()=>post({range:i}).then(load).then(()=>shot(300));box.appendChild(b)});
   document.querySelectorAll('input[data-k]').forEach(c=>c.checked=!!s[c.dataset.k]);
-  for(const k of['lat','lon','port','brightness','rotation','name'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
+  $('weatherrow').style.display=s.weatherCapable?'flex':'none';
+  for(const k of['lat','lon','port','brightness','rotation','name','timezone'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
 }
 async function load(){try{fill(await(await fetch('/api/state')).json())}catch(e){$('stat').textContent='device not responding'}}
 // Live view: pictures are drawn on a canvas, so the last one stays up while
@@ -300,9 +310,11 @@ function fetchShot(){
 }
 $('live').onchange=()=>{if($('live').checked)shot(0);else{clearTimeout(timer);if(!frame)showMsg('Live view is off')}};
 document.addEventListener('visibilitychange',()=>shot(0));
+for(const k of ['police_ids','medical_ids']) $(k).onchange=()=>post({[k]:$(k).value}).then(load);
 document.querySelectorAll('input[data-k]').forEach(c=>c.onchange=()=>
   post({[c.dataset.k]:c.checked?1:0}).then(load).then(()=>shot(300)));
 $('brightness').onchange=e=>post({brightness:e.target.value});
+$('timezone').onchange=e=>post({timezone:e.target.value});
 $('rotation').onchange=e=>post({rotation:e.target.value});
 // Boxes the user has typed in but not saved yet: the 5-second refresh must
 // not overwrite them.
@@ -409,7 +421,8 @@ $('mapget').onclick=async()=>{
   $('mapget').disabled=true;
   try{
     const t0=Date.now();
-    const r=await buildMap(+st.lat,+st.lon,Math.max(4096,(st.map.room||262144)-4096),mapnote);
+    if(!st.map.room)throw new Error('No free space to stage a map');
+    const r=await buildMap(+st.lat,+st.lon,st.map.room,mapnote);
     const t1=Date.now();
     mapnote('Sending '+Math.round(r.blob.length/1024)+' KB to the radar\u2026');
     const fd=new FormData();fd.append('map',new Blob([r.blob]),'map.bin');
@@ -462,20 +475,84 @@ $('safemaps').onclick=async()=>{if(!confirm('Remove every stored map?'))return;
 $('saferestart').onclick=async()=>{await fetch('/api/restart',{method:'POST'});
   $('safetext').textContent='Restarting\u2026';setTimeout(()=>location.reload(),12000)};
 function fwnote(t,err){const n=$('fwnote');n.textContent=t;n.style.color=err?'var(--warn)':'var(--acc)'}
-$('fwgo').onclick=()=>{
-  const f=$('fwfile').files[0];
-  if(!f){fwnote('Choose the update file first',true);return}
-  const fd=new FormData();fd.append('firmware',f,f.name);
-  const x=new XMLHttpRequest();
-  $('fwgo').disabled=true;clearTimeout(timer);updating=true;   // pause the live view during the upload
-  x.upload.onprogress=e=>{if(e.lengthComputable)fwnote('Uploading… '+Math.round(e.loaded*100/e.total)+'%')};
-  x.onerror=()=>{fwnote('Connection lost during the update',true);$('fwgo').disabled=false;updating=false;shot(0)};
-  x.onload=()=>{
-    let j={};try{j=JSON.parse(x.responseText)}catch(e){}
-    if(j.ok){fwnote('Update installed. The radar is restarting…');setTimeout(()=>location.reload(),15000)}
-    else{fwnote(j.error||'Update failed',true);$('fwgo').disabled=false;updating=false;shot(0)}
-  };
-  x.open('POST','/api/update');x.send(fd);
+let fwAvailable=false;
+const fwWait=()=>new Promise(r=>setTimeout(r,700));
+async function fwRequest(path,method='GET',body){
+  const r=await fetch('/api/update'+path,{method,body,cache:'no-store'});
+  const j=await r.json();
+  if(!r.ok)throw Error(j.error||'Update request failed');
+  return j
+}
+function fwButtons(busy){
+  for(const id of ['fwcheck','fwupload','fwfile']) $(id).disabled=busy;
+  $('fwgo').disabled=busy||!fwAvailable;
+}
+async function fwPoll(){
+  let s;
+  do{
+    s=await fwRequest('/status');
+    if(s.latest)$('latestver').textContent=s.latest;
+    fwnote(s.status+(s.busy&&s.progress?' · '+s.progress+'%':''));
+    if(s.busy)await fwWait();
+  }while(s.busy&&!s.restart);
+  fwAvailable=s.available;
+  if(s.restart)setTimeout(()=>location.reload(),15000);
+  return s
+}
+async function fwAction(action){
+  fwButtons(true);clearTimeout(timer);updating=true;
+  let reboot=false;
+  try{reboot=await action()}catch(e){fwnote(e.message,true)}
+  if(!reboot){updating=false;fwButtons(false);shot(0)}
+}
+$('fwcheck').onclick=()=>fwAction(async()=>{
+  $('latestver').textContent='—';
+  fwAvailable=false;
+  await fwRequest('/check','POST');
+  await fwPoll();
+  return false
+});
+async function fwConfirm(method){
+  const auth=await fwRequest('/arm?method='+method,'POST');
+  const query='?token='+encodeURIComponent(auth.token);
+  fwnote('Tap the radar button within 30 seconds to confirm');
+  while(true){
+    await fwWait();
+    const s=await fwRequest('/status'+query);
+    if(s.confirmed)return query;
+    if(!s.waiting)throw Error('Confirmation expired. Try again.')
+  }
+}
+$('fwgo').onclick=()=>fwAction(async()=>{
+  const query=await fwConfirm('online');
+  await fwRequest('/install'+query,'POST');
+  const s=await fwPoll();
+  if(!s.restart)throw Error(s.status);
+  return true
+});
+function fwUpload(file,query){
+  return new Promise((resolve,reject)=>{
+    const fd=new FormData();fd.append('firmware',file,file.name);
+    const x=new XMLHttpRequest();
+    x.upload.onprogress=e=>{if(e.lengthComputable)fwnote('Uploading… '+Math.round(e.loaded*100/e.total)+'%')};
+    x.onerror=()=>reject(Error('Connection lost during upload'));
+    x.ontimeout=()=>reject(Error('Upload timed out'));
+    x.onload=()=>{
+      let j={};try{j=JSON.parse(x.responseText)}catch(e){}
+      if(j.ok)resolve();else reject(Error(j.error||'Update failed'))
+    };
+    x.open('POST','/api/update'+query);x.timeout=180000;x.send(fd)
+  })
+}
+$('fwupload').onclick=()=>{
+  const file=$('fwfile').files[0];
+  if(!file){fwnote('Choose a board update package first',true);return}
+  fwAction(async()=>{
+    await fwUpload(file,await fwConfirm('file'));
+    fwnote('Update installed. The radar is restarting…');
+    setTimeout(()=>location.reload(),15000);
+    return true
+  })
 };
 
 /*MAPGEN-BEGIN*/

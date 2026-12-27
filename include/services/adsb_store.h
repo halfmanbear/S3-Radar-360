@@ -12,7 +12,7 @@ void buildFilter(JsonDocument& filter);
 
 /** Convert the feed's "ac" array into Aircraft records. Returns the count. */
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
-                     bool military_only);
+                     bool military_only, double center_lat, double center_lon);
 
 /** Publish a parsed list atomically, carrying trails over from the last one. */
 void publish(Aircraft* list, size_t count);

@@ -62,7 +62,7 @@ struct Info {
 uint32_t crc32(const uint8_t* data, size_t len);
 
 /** Check a blob (magic, size, checksum, record structure) without using it. */
-bool validate(const uint8_t* blob, size_t max_len, Info* out);
+bool validate(const uint8_t* blob, size_t max_len, Info* out, const char* magic = nullptr);
 
 /** Validate `blob` and start using it. */
 bool attach(const uint8_t* blob, size_t max_len);

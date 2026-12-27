@@ -54,8 +54,7 @@ def merge_firmware(source, target, env):
         firmware,
     ]
     print(f"Merging flash image -> {merged}")
-    env.Execute(" ".join(f'"{c}"' if " " in c else c for c in cmd))
-    return None
+    return env.Execute(" ".join(f'"{c}"' if " " in c else c for c in cmd))
 
 
 env.AddCustomTarget(

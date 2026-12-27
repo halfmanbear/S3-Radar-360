@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "config.h"
+#include "services/radar_extras.h"
 
 namespace services::device {
 
@@ -85,6 +86,18 @@ uint16_t s_port = config::kDefaultHttpPort;
 uint8_t s_brightness = 255;
 uint8_t s_rotation = 0;
 bool s_invert = config::kDisplayInvert;
+constexpr size_t kOverrideCapacity = 193;
+char s_police[kOverrideCapacity] = "";
+char s_medical[kOverrideCapacity] = "";
+bool s_weather = false;
+bool s_sweep = false;
+bool s_clock = true;
+bool s_uk = false;
+
+void applyTimezone() {
+  setenv("TZ", extras::timezoneRule(s_uk), 1);
+  tzset();
+}
 
 template <typename Fn>
 void withPrefs(Fn fn) {
@@ -123,6 +136,13 @@ void init() {
   s_brightness = bright < kMinBrightness ? kMinBrightness : bright;
   s_rotation = prefs.getUChar(kKeyRotation, 0) & 3;
   s_invert = prefs.getBool(kKeyInvert, config::kDisplayInvert);
+  if (prefs.isKey("policeIds")) prefs.getString("policeIds", s_police, sizeof(s_police));
+  if (prefs.isKey("medicalIds")) prefs.getString("medicalIds", s_medical, sizeof(s_medical));
+  s_weather = prefs.getBool("weather", false);
+  s_sweep = prefs.getBool("sweep", false);
+  s_clock = prefs.getBool("clock", true);
+  s_uk = prefs.getBool("ukTZ", false);
+  applyTimezone();
   prefs.end();
 }
 
@@ -192,7 +212,63 @@ void setInvertColors(bool on) {
   withPrefs([](Preferences& p) { p.putBool(kKeyInvert, s_invert); });
 }
 
+namespace {
+void saveToggle(bool& value, bool on, const char* key) {
+  if (value == on) return;
+  value = on;
+  withPrefs([&](Preferences& p) { p.putBool(key, on); });
+}
+}
+
+const char* aircraftOverrides(bool police) { return police ? s_police : s_medical; }
+
+bool setAircraftOverrides(bool police, const char* list) {
+  char normalized[kOverrideCapacity] = "";
+  size_t size = 0;
+  size_t token = 0;
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(list); *p; ++p) {
+    if (*p == ',' || isspace(*p)) {
+      if (!token) continue;
+      if (size + 1 >= sizeof(normalized)) return false;
+      normalized[size++] = ',';
+      token = 0;
+      continue;
+    }
+    if ((!isalnum(*p) && *p != '-') || ++token > 16 ||
+        size + 1 >= sizeof(normalized)) return false;
+    normalized[size++] = toupper(*p);
+  }
+  if (size && normalized[size - 1] == ',') normalized[size - 1] = '\0';
+  char* stored = police ? s_police : s_medical;
+  if (strcmp(stored, normalized) == 0) return true;
+  Preferences prefs;
+  if (!prefs.begin(kNamespace, false)) return false;
+  const char* key = police ? "policeIds" : "medicalIds";
+  const bool saved = normalized[0] ? prefs.putString(key, normalized) == strlen(normalized)
+                                   : prefs.remove(key);
+  if (saved) strcpy(stored, normalized);
+  return saved;
+}
+
+bool showWeather() { return s_weather; }
+void setShowWeather(bool on) { saveToggle(s_weather, on, "weather"); }
+bool showSweep() { return s_sweep; }
+void setShowSweep(bool on) { saveToggle(s_sweep, on, "sweep"); }
+bool showClock() { return s_clock; }
+void setShowClock(bool on) { saveToggle(s_clock, on, "clock"); }
+bool ukTimezone() { return s_uk; }
+void setUkTimezone(bool uk) {
+  saveToggle(s_uk, uk, "ukTZ");
+  applyTimezone();
+}
+
 void reset() {
+  s_police[0] = s_medical[0] = 0;
+  s_weather = false;
+  s_sweep = false;
+  s_clock = true;
+  s_uk = false;
+  applyTimezone();
   s_port = config::kDefaultHttpPort;
   s_brightness = 255;
   s_rotation = 0;

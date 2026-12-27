@@ -1,9 +1,11 @@
 #include "services/map_store.h"
 
 #include <Arduino.h>
+#include <algorithm>
 #include <esp_partition.h>
 
 #include <cmath>
+#include <cstring>
 
 #include "services/boot_guard.h"
 #include "services/radar_location.h"
@@ -23,7 +25,11 @@ int s_active = -1;
 
 size_t s_write_start = 0;
 /** Old map for the same spot, removed only once the new one is in place. */
-bool s_replace_after_upload = false;
+int s_replace_index = -1;
+size_t s_expected_bytes = 0;
+size_t s_end = 0;
+char s_upload_magic[4];
+constexpr char kDeletedMagic[4] = {'B', '3', 'M', 'P'};
 size_t s_write_pos = 0;
 size_t s_erased_to = 0;
 bool s_upload_ok = false;
@@ -32,7 +38,7 @@ size_t roundUp(size_t n) { return (n + kSector - 1) / kSector * kSector; }
 
 /** First free byte (sector aligned) after the last stored map. */
 size_t endOfMaps() {
-  return s_count == 0 ? 0 : roundUp(s_entries[s_count - 1].offset + s_entries[s_count - 1].bytes);
+  return s_end;
 }
 
 float distanceKm(double lat_a, double lon_a, double lat_b, double lon_b) {
@@ -49,14 +55,21 @@ float distanceKm(double lat, double lon) {
 /** Rebuild the index by walking the partition from the start. */
 void scan() {
   s_count = 0;
+  s_end = 0;
   size_t off = 0;
   while (s_count < kMaxMaps && off + ui::map::kHeaderSize <= s_part->size) {
     ui::map::Info info;
-    if (!ui::map::validate(s_mapped + off, s_part->size - off, &info)) {
+    const bool deleted = memcmp(s_mapped + off, kDeletedMagic, 4) == 0;
+    if (!ui::map::validate(s_mapped + off, s_part->size - off, &info,
+                           deleted ? "C3MP" : nullptr)) {
       break;
     }
-    s_entries[s_count++] = Entry{static_cast<uint32_t>(off), info.bytes, info.lat, info.lon};
-    off = roundUp(off + info.bytes);
+    const size_t next = roundUp(off + info.bytes);
+    if (!deleted) {
+      s_entries[s_count++] = Entry{static_cast<uint32_t>(off), info.bytes, info.lat, info.lon};
+      s_end = next;
+    }
+    off = next;
   }
 }
 
@@ -76,31 +89,11 @@ int mapNearCurrentLocation(float within_km, int skip = -1) {
   return best;
 }
 
-/**
- * Close the gap left by map `index`: move every later sector down. Each
- * destination sector is read in full before it is erased, and data only moves
- * toward lower addresses, so nothing is overwritten before it has been copied.
- */
-bool removeAndCompact(size_t index) {
-  const size_t gap_start = s_entries[index].offset;
-  const size_t gap_end = roundUp(gap_start + s_entries[index].bytes);
-  const size_t data_end = endOfMaps();
-  static uint8_t sector[kSector];
-
-  size_t dst = gap_start;
-  for (size_t src = gap_end; src < data_end; src += kSector, dst += kSector) {
-    memcpy(sector, s_mapped + src, kSector);
-    if (esp_partition_erase_range(s_part, dst, kSector) != ESP_OK ||
-        esp_partition_write(s_part, dst, sector, kSector) != ESP_OK) {
-      return false;
-    }
-    delay(1);  // let Wi-Fi and the idle task run during a long copy
-  }
-  // Whatever follows the moved data must not look like a map any more.
-  if (dst < s_part->size) {
-    esp_partition_erase_range(s_part, dst, kSector);
-  }
-  return true;
+// Retire the record with a single flash write. Moving later records in place
+// can destroy unrelated maps if power is lost during the copy.
+bool retire(size_t index) {
+  return esp_partition_write(s_part, s_entries[index].offset, kDeletedMagic,
+                             sizeof(kDeletedMagic)) == ESP_OK;
 }
 
 }  // namespace
@@ -137,14 +130,7 @@ size_t freeBytes() {
 }
 
 size_t roomForCurrentLocation() {
-  if (s_part == nullptr) {
-    return 0;
-  }
-  const int same = mapNearCurrentLocation(kSameSpotKm);
-  if (same < 0) {
-    return freeBytes();
-  }
-  return s_part->size - endOfMaps() + roundUp(s_entries[same].bytes);
+  return freeBytes();
 }
 
 size_t count() { return s_count; }
@@ -177,28 +163,13 @@ void selectForLocation() {
 }
 
 bool uploadBegin(size_t expected_bytes) {
-  s_upload_ok = false;
-  s_replace_after_upload = false;
-  if (s_part == nullptr) {
+  uploadAbort();
+  if (s_part == nullptr || s_count >= kMaxMaps ||
+      expected_bytes < ui::map::kHeaderSize || expected_bytes > freeBytes()) {
     return false;
   }
-  // Stop drawing from flash before its contents move.
-  ui::map::detach();
-  s_active = -1;
-  const int same = mapNearCurrentLocation(kSameSpotKm);
-  if (same >= 0) {
-    const bool room_for_both = expected_bytes != 0 && s_count < kMaxMaps &&
-                               expected_bytes + kSector <= s_part->size - endOfMaps();
-    if (room_for_both) {
-      s_replace_after_upload = true;  // keep the old map until the new one is good
-    } else {
-      removeAndCompact(static_cast<size_t>(same));
-      scan();
-    }
-  }
-  if (s_count >= kMaxMaps) {
-    return false;
-  }
+  s_replace_index = mapNearCurrentLocation(kSameSpotKm);
+  s_expected_bytes = expected_bytes;
   s_write_start = endOfMaps();
   s_write_pos = s_write_start;
   s_erased_to = s_write_start;
@@ -210,7 +181,7 @@ bool uploadWrite(const uint8_t* data, size_t len) {
   if (!s_upload_ok) {
     return false;
   }
-  if (s_write_pos + len > s_part->size) {
+  if (len > s_expected_bytes - (s_write_pos - s_write_start)) {
     s_upload_ok = false;
     return false;
   }
@@ -223,7 +194,13 @@ bool uploadWrite(const uint8_t* data, size_t len) {
     }
     s_erased_to += kSector;
   }
-  if (esp_partition_write(s_part, s_write_pos, data, len) != ESP_OK) {
+  // Leave the magic erased until the complete payload has been validated.
+  const size_t header_offset = s_write_pos - s_write_start;
+  const size_t magic_bytes = header_offset < 4 ? std::min(len, 4 - header_offset) : 0;
+  if (magic_bytes != 0) memcpy(s_upload_magic + header_offset, data, magic_bytes);
+  if (len > magic_bytes &&
+      esp_partition_write(s_part, s_write_pos + magic_bytes, data + magic_bytes,
+                          len - magic_bytes) != ESP_OK) {
     s_upload_ok = false;
     return false;
   }
@@ -231,39 +208,39 @@ bool uploadWrite(const uint8_t* data, size_t len) {
   return true;
 }
 
-bool uploadEnd() {
-  const bool wrote = s_upload_ok && s_mapped != nullptr;
+void uploadAbort() {
+  // The staged bytes are invisible to scan() until the magic is committed.
   s_upload_ok = false;
-  bool ok = wrote && ui::map::validate(s_mapped + s_write_start,
-                                       s_write_pos - s_write_start, nullptr);
-  if (!ok && s_part != nullptr && s_write_start < s_part->size) {
-    // Leave nothing half-written behind.
-    esp_partition_erase_range(s_part, s_write_start, kSector);
-    Serial.println("map: upload rejected (too large or not a valid map)");
+}
+
+bool uploadEnd() {
+  ui::map::Info info;
+  if (!s_upload_ok || s_write_pos - s_write_start != s_expected_bytes ||
+      !ui::map::validate(s_mapped + s_write_start, s_expected_bytes, &info,
+                         s_upload_magic) ||
+      info.bytes != s_expected_bytes) {
+    uploadAbort();
+    return false;
   }
-  // The sector after the new map may hold stale data from an older layout.
+  uploadAbort();
   const size_t after = roundUp(s_write_pos);
-  if (ok && after < s_part->size && after >= s_erased_to) {
-    esp_partition_erase_range(s_part, after, kSector);
+  if (after < s_part->size &&
+      esp_partition_erase_range(s_part, after, kSector) != ESP_OK) {
+    return false;
   }
+  if (esp_partition_write(s_part, s_write_start, s_upload_magic, 4) != ESP_OK) {
+    return false;
+  }
+  if (s_replace_index >= 0 &&
+      distanceKm(info.lat, info.lon, s_entries[s_replace_index].lat,
+                 s_entries[s_replace_index].lon) <= kSameSpotKm &&
+      !retire(static_cast<size_t>(s_replace_index))) {
+    Serial.println("map: uploaded replacement, but could not retire old map");
+  }
+  s_active = -1;
   scan();
-  if (ok && s_replace_after_upload) {
-    // The new map is stored and checked: now drop the old one for this spot.
-    int fresh = -1;
-    for (size_t i = 0; i < s_count; ++i) {
-      if (s_entries[i].offset == s_write_start) {
-        fresh = static_cast<int>(i);
-      }
-    }
-    const int old = mapNearCurrentLocation(kSameSpotKm, fresh);
-    if (old >= 0) {
-      removeAndCompact(static_cast<size_t>(old));
-      scan();
-    }
-  }
-  s_replace_after_upload = false;
   selectForLocation();
-  return ok;
+  return true;
 }
 
 bool hasMapNear(double lat, double lon) {
@@ -281,21 +258,20 @@ bool remove(size_t index) {
   }
   ui::map::detach();
   s_active = -1;
-  const bool ok = removeAndCompact(index);
+  const bool ok = retire(index);
   scan();
   selectForLocation();
   return ok;
 }
 
-void removeAll() {
+bool removeAll() {
+  if (s_part == nullptr) return false;
   ui::map::detach();
   s_active = -1;
-  if (s_part != nullptr) {
-    for (size_t i = 0; i < s_count; ++i) {
-      esp_partition_erase_range(s_part, s_entries[i].offset, kSector);
-    }
-  }
-  s_count = 0;
+  const bool ok = esp_partition_erase_range(s_part, 0, kSector) == ESP_OK;
+  scan();
+  selectForLocation();
+  return ok;
 }
 
 }  // namespace services::mapstore

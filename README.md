@@ -74,12 +74,13 @@ C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/Mat
 
 ## Install the firmware
 
-Each [release](https://github.com/ShadowStacker/C3-Radar/releases) has two files per board (also in [`firmware/`](firmware/)). Pick the pair for your board: `esp32c3` or `esp32s3`.
+Each [release](https://github.com/halfmanbear/S3-Radar-360/releases) has an initial install image and a browser update package for each supported SuperMini.
 
 | File | Use it for |
 |---|---|
 | `…-full.bin` | First install over USB. Flashed at address **0x0**. Erases saved settings. |
-| `…-update.bin` | Later updates from the radar's web page. Keeps everything. |
+| `plane-radar-supermini.pru` or `plane-radar-s3supermini.pru` | Browser update package for the C3 or S3 SuperMini, respectively |
+| `…-update.bin` | Raw update image for older SuperMini firmware |
 
 ### From a browser
 
@@ -130,7 +131,9 @@ After that, updates go through the web page: see [Updating the firmware](#updati
 | Rings | Distance; the label on the right is the distance of the third ring |
 | Aircraft shape | Jet, light aircraft or helicopter, pointing where the nose points |
 | Aircraft colour | Altitude: orange (low) → yellow → green → cyan → blue → purple (high). The web page shows the full scale. |
-| Red aircraft with a ring | Military |
+| Gold diamond | Military aircraft flagged by the feed |
+| Blue `P` | Police aircraft |
+| Teal `+` | Medical aircraft |
 | Flashing red rings, red `SQ 7700` line | An aircraft declaring an emergency: 7500 hijack, 7600 radio failure, 7700 general. Always shown, even in military-only mode. |
 | Line ahead of an aircraft | Direction of travel; longer means faster |
 | Dots behind an aircraft | Where it has just been |
@@ -148,7 +151,9 @@ Aircraft on the ground are hidden. Colours in this table are those of the defaul
 
 | Action | Effect |
 |---|---|
-| Short press | Next range: 5 → 10 → 15 → 25 km |
+| Short press | Next range (5 → 10 → 15 → 25 km), or confirm a pending firmware update |
+| Double-tap | Switch between aircraft and weather on boards with weather support |
+| Hold 0.7 seconds or longer, then release before 3 seconds | Show the next detailed aircraft label in compact mode |
 | Hold 3 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
 
 ## The web page
@@ -209,6 +214,9 @@ Things to know:
 - A new map is simplified to fit the space that is left. If a busy area comes out too coarse, remove a map you no longer need and download again.
 - Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
 
+Map replacements require free space for the new map alongside the existing copy. Deleted maps free space at the end of storage. Interior space becomes available when all later maps are removed. Older firmware
+may stop reading stored maps at the first record deleted by this version.
+
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
 ### Aircraft options
@@ -218,13 +226,14 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 | Military aircraft only | Hides everything not flagged military and shows a `MIL ONLY` badge, so an empty radar isn't mistaken for a fault |
 | Show airport runways | Every runway and airport code: large airports from the built-in database, and smaller airfields from a downloaded map when its **Airfields** layer is on |
 | Distances in miles | Range labels in miles instead of kilometres |
-| Callsign, Aircraft type, Altitude | Each line of the tag |
+| Adaptive labels | Show full labels in light traffic. At five visible aircraft or when full labels collide, keep callsigns and rotate one detailed label every five seconds. Full labels return after three or fewer aircraft fit for two seconds. |
+| Callsign, Aircraft type, Altitude | Fields available for the aircraft tags |
 | Speed line | The line ahead of each aircraft |
 | Trail | The dots behind each aircraft |
 
 Below the switches is a key to the altitude colours, from 0 to 42,000 ft and above. Every built-in theme uses this scale; it is hidden only for a custom theme with **Colour aircraft by altitude** switched off.
 
-Military status comes from the data feed's aircraft database, so coverage depends on that database, and military aircraft that don't broadcast their position won't appear.
+Military status comes from the feed's aircraft database. Police and medical symbols use the UK CAA `UKP` and `HLE` callsign formats. Enter known aircraft as exact ICAO addresses or registrations in the corresponding web fields, separated by commas or spaces. [CAA callsign policy](https://www.caa.co.uk/publication/download/20508)
 
 ### Colour themes
 
@@ -244,11 +253,11 @@ Pick a theme under **Colours**: Night navy (default), Classic green, Amber, Nigh
 
 ### Updating the firmware
 
-Under **Firmware update**, choose the new `-update.bin` file for your board and click **Install update**. The radar restarts on the new version with Wi-Fi, locations, name, theme, settings and maps intact.
+Under **Firmware update**, choose **Check for updates** to compare the installed version with the configured GitHub repository's latest stable release. If a package is available for your board, select **Install update**. For an offline or private release, select the board's `.pru` file and choose **Upload update file**. Tap the radar button when the screen prompts for confirmation.
 
-- A file for the other board, or a `-full.bin`, is refused with a message.
-- Flashing a `-full.bin` over USB also works, but it wipes Wi-Fi and settings.
-- Versions before 0.11 have no update slot; moving from one of those needs one USB flash.
+The radar validates the board ID, app length and SHA-256 before selecting the inactive app slot. The new version confirms its boot once the display and the LAN web page or setup portal start. Updates preserve Wi-Fi, locations, display settings and maps.
+
+Older SuperMini firmware with the legacy update page can use its board's raw `-update.bin` to install the browser-update-capable version. Firmware before 0.11 needs a USB install to get the two-slot layout. A merged `-full.bin` is for initial installation or recovery over USB or UART.
 
 ### Device health
 
@@ -272,7 +281,7 @@ Under **Firmware update**, choose the new `-update.bin` file for your board and 
 
 **Data feeds.** The radar normally reads [adsb.fi](https://opendata.adsb.fi/). After two failed requests in a row it moves to [adsb.lol](https://www.adsb.lol/), then [airplanes.live](https://airplanes.live/), and tries adsb.fi again every 15 minutes. The status line at the top of the page says "backup feed" while one is in use. Each radar asks once every 5 seconds; the feeds allow about one request per second from a home connection, so a handful of radars is fine.
 
-**Security.** The web page has no password. Anyone on your Wi-Fi can change settings or install firmware.
+**Security.** The web page has no password. Anyone on your Wi-Fi can change settings. Firmware installation requires a tap on the radar.
 
 ## Troubleshooting
 
@@ -284,12 +293,12 @@ Under **Firmware update**, choose the new `-update.bin` file for your board and 
 | Picture is sideways or upside down | Web page → Screen → **Rotation** |
 | The `.local` address doesn't open | Use the IP address from the **Connected** screen or your router's device list; add `:port` if you changed the port |
 | No aircraft | Check the location, try the 25 km range, and make sure military-only is off |
-| `NO DATA` badge | None of the data feeds can be reached. Check your internet connection; **Device health** shows the feed and the last request. |
+| `NO DATA` badge | The radar has received no usable aircraft snapshot recently. Check your internet connection; **Device health** shows the feed and the last request. |
 | Location is refused | The message quotes what the radar received. Enter plain decimal numbers, such as `44.2541` and `-121.1500`. |
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
 | Stuck on the yellow **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold **BOOT** for 3 seconds and run setup again. |
 | Setup hotspot appears after a power cut | Your router was probably still starting. When a network is already saved, the hotspot closes after 3 minutes (unless you are using it) and the radar goes back to retrying your network. |
-| Firmware update is refused | Choose the `-update.bin` for your board, not a `-full.bin` and not the other board's file |
+| Firmware update is refused | Choose the `.pru` package for your board and tap the button when prompted |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
 | Black screen with no "C3-Radar starting" text at power-up | The display itself is not responding: check wiring and power |
 | Forgot the web port | Hold **BOOT** for 3 seconds to reset everything |
@@ -298,11 +307,32 @@ For more detail, connect over USB and open a serial monitor at 115200 baud.
 
 ## GeekMagic Radar 360 RD03
 
-The `rd03` build target is for the GeekMagic board with 16 MB flash, 8 MB PSRAM, and a single function button.
+The `rd03` target is for the GeekMagic Radar 360 with 16 MB flash, 8 MB PSRAM,
+and a single function button. Use the RD03 CI artifacts or build with
+`pio run -e rd03 -t merge`. The SuperMini binaries are for different boards.
+
+RD03 uses the UART0 header with a 3.3 V logic adapter and a shared ground.
+Power the board through USB-C. Hold IO0 low during reset to enter the ROM
+loader. Before replacing stock firmware, back up the full 16 MiB flash with
+esptool and verify the backup. The first install uses the RD03 merged image
+at offset `0x0` and migrates the stock partition layout. Restore the full
+backup at `0x0` to return to stock. RD03 requires a one-time UART install
+of an OTA-capable build before browser updates are available. The running
+device must have the supported RD03 two-slot partition layout.
+
+CI builds RD03 for inspection. Release distribution awaits physical board
+acceptance, including cold boot, display alignment at web rotation 0°,
+backlight, function button, Wi-Fi, map upload, serial recovery and a complete
+browser update and rollback test. To create a local RD03 bench package, use
+the version compiled into the app:
+
+```sh
+python3 scripts/package_update.py rd03 0.15.0 .pio/build/rd03/firmware.bin /tmp/plane-radar-rd03.pru
+```
 
 ## Build from source
 
-You need [PlatformIO](https://platformio.org/install/cli). The two boards are separate build targets: `supermini` for the ESP32-C3 and `s3supermini` for the ESP32-S3.
+You need [PlatformIO](https://platformio.org/install/cli). The build targets are `supermini` for the ESP32-C3, `s3supermini` for the ESP32-S3 SuperMini, and `rd03` for the GeekMagic Radar 360.
 
 ```bash
 pio run -e supermini -t upload
@@ -397,7 +427,11 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 | `POST /api/map` | Upload a map file (multipart form); the format is described in `include/ui/map_layer.h` |
 | `POST /api/map/delete` | Remove the map in use (or map number `i`, or every map with `all=1`) |
 | `POST /api/restart` | Restart and leave safe mode |
-| `POST /api/update` | Install an update image (multipart form) |
+| `POST /api/update/check` | Check the configured repository for a stable release |
+| `POST /api/update/arm?method=online\|file` | Request a short tap to authorize one installation |
+| `GET /api/update/status?token=…` | Release, progress and confirmation state |
+| `POST /api/update/install?token=…` | Install a confirmed GitHub release |
+| `POST /api/update?token=…` | Stream a confirmed update package (multipart form) |
 
 Fields accepted by `/api/settings`:
 
@@ -407,6 +441,8 @@ Fields accepted by `/api/settings`:
 | `place_add`, `place_go`, `place_del` | Save the current centre under a name; jump to saved location N; remove saved location N |
 | `range` | Range preset, 0–3 |
 | `mil`, `miles`, `runways` | 0 or 1 |
+| `adaptive` | Adaptive labels, 0 or 1 |
+| `police_ids`, `medical_ids` | Lists of exact ICAO addresses or registrations |
 | `ac_show` | Bit mask: 1 callsign, 2 type, 4 altitude, 8 speed line, 16 trail |
 | `map_layers` | Bit mask: 1 coast and lakes, 2 rivers, 4 borders, 8 motorways, 16 main roads, 32 towns, 64 airfields |
 | `theme` | Preset 0–4, or 255 for custom |
@@ -422,3 +458,25 @@ Fields accepted by `/api/settings`:
 - Libraries: [LovyanGFX](https://github.com/lovyan03/LovyanGFX), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson).
 
 Released under the [MIT licence](LICENSE).
+
+### Weather, sweep, and clock
+
+On the S3 SuperMini and RD03 with working PSRAM, double-tap the radar button
+within 300 ms to switch between aircraft radar and weather playback. A single
+tap changes the shared range after the double-tap window. The weather page
+replays up to seven observed precipitation frames from the latest available
+hour, oldest first, with the newest frame held longer. Its rain timestamp uses
+the same timezone as the current clock. On the C3 or when PSRAM is unavailable,
+a single tap changes range immediately. Hold the board's button for three
+seconds to reset Wi-Fi.
+
+In the web settings, **Show latest weather** overlays the latest precipitation
+frame on the aircraft radar. **Radar sweep** adds a green sweep beneath the
+aircraft. Both are off by default. **Clock** is on by default and shows
+`--:--` until SNTP synchronizes. **Timezone** defaults to UTC and offers a UK
+preset with automatic GMT/BST. Weather data by [RainViewer](https://www.rainviewer.com/).
+
+The setup hotspot displays a **Join Wi-Fi** QR code. You can also join the SSID
+shown on screen and open `192.168.4.1`. After joining your network, scan
+**Open radar settings** or enter the displayed URL, including its port if
+configured. The screen returns to the radar after 15 seconds or a tap.

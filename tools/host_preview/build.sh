@@ -7,12 +7,26 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 libs="$root/.pio/libdeps/supermini"
-lgfx="$libs/LovyanGFX/src"
+lgfx="${LOVYANGFX_SRC:-$libs/LovyanGFX/src}"
+json="${ARDUINOJSON_SRC:-$libs/ArduinoJson/src}"
 obj="$here/.obj"
 mkdir -p "$obj"
 
-flags=(-std=gnu++17 -O2 -w -DPLANE_RADAR_HOST -DLGFX_LINUX_FB
-       -I"$here" -I"$root/include" -I"$lgfx" -I"$libs/ArduinoJson/src")
+backend=(-DLGFX_LINUX_FB)
+link=(-lpthread)
+if [ "$(uname -s)" = Darwin ]; then
+  if ! pkg-config --atleast-version=2.0.18 sdl2; then
+    echo "The macOS preview requires SDL2 2.0.18 or later in pkg-config." >&2
+    exit 1
+  fi
+  read -r -a sdl_cflags <<< "$(pkg-config --cflags sdl2)"
+  read -r -a sdl_libs <<< "$(pkg-config --libs sdl2)"
+  backend=(-DLGFX_SDL "${sdl_cflags[@]}")
+  link+=("${sdl_libs[@]}")
+fi
+
+flags=(-std=gnu++17 -O2 -w -DPLANE_RADAR_HOST "${backend[@]}"
+       -I"$here" -I"$root/include" -I"$lgfx" -I"$json")
 
 srcs=("$here/host_main.cpp"
       "$root/src/ui/radar_display.cpp" "$root/src/ui/runway_overlay.cpp"
@@ -37,5 +51,5 @@ for s in "$lgfx"/lgfx/utility/*.c "$lgfx"/lgfx/Fonts/efont/*.c "$lgfx"/lgfx/Font
   [ -f "$o" ] || gcc -O2 -w -I"$lgfx" -c "$s" -o "$o"
   objs+=("$o")
 done
-g++ "${objs[@]}" -o "$here/host_preview" -lpthread
+g++ "${objs[@]}" -o "$here/host_preview" "${link[@]}"
 echo "built $here/host_preview"

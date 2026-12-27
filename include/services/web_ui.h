@@ -14,8 +14,11 @@ void registerRoutes(WebServer& server);
 /** True once after the port or device name changed: the server must be restarted. */
 bool consumeRestartRequest();
 
-/** True while a firmware upload is being written (pause other network work). */
+/** True while checking or transferring firmware (pause other network work). */
 bool updateInProgress();
+void pollUpdateTimeout();
+bool updateAwaitingTap();
+bool consumeUpdateTap(uint32_t pressed, uint32_t held);
 /** True after a successful firmware upload: restart the device. */
 bool rebootPending();
 

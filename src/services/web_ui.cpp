@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <Update.h>
+#include <esp_system.h>
 #include <WiFi.h>
 
 #include <cmath>
@@ -13,7 +13,10 @@
 #include "services/adsb_client.h"
 #include "services/boot_guard.h"
 #include "services/device_settings.h"
+#include "services/weather.h"
 #include "services/map_store.h"
+#include "services/firmware_update.h"
+#include "services/wifi_setup.h"
 #include "services/radar_location.h"
 #include "services/web_page.h"
 #include "ui/map_layer.h"
@@ -29,12 +32,17 @@ namespace {
 WebServer* s_server = nullptr;
 bool s_restart_needed = false;
 bool s_map_upload_ok = false;
-bool s_update_ok = false;
-bool s_update_running = false;
-/** millis() of the last firmware chunk; a stalled upload stops counting. */
+enum class UpdateMethod { None, File, Online };
+UpdateMethod s_method = UpdateMethod::None;
+uint32_t s_token = 0;
+uint32_t s_armed_at = 0;
+constexpr uint32_t kConfirmWindowMs = 30000;
+bool s_confirmed = false;
+bool s_upload_active = false;
+bool s_upload_complete = false;
+bool s_upload_ok = false;
 unsigned long s_update_last_ms = 0;
 bool s_reboot_pending = false;
-const char* s_update_error = "";
 
 constexpr uint32_t kBmpHeaderSize = 14 + 40 + 12;
 constexpr uint32_t kBmpImageSize =
@@ -51,7 +59,7 @@ void handlePage() {
 void handleState() {
   JsonDocument doc;
   doc["version"] = config::kFirmwareVersion;
-  doc["web_update"] = config::kWebFirmwareUpdate;
+  doc["web_update"] = update::available();
   doc["ip"] = WiFi.localIP().toString();
   doc["name"] = device::name();
   doc["host"] = device::hostUrl();
@@ -70,6 +78,9 @@ void handleState() {
   doc["miles"] = ui::radar::useMiles();
   doc["runways"] = ui::radar::showRunways();
   doc["mil"] = ui::radar::militaryOnly();
+  doc["adaptive"] = ui::radar::adaptiveLabels();
+  doc["police_ids"] = device::aircraftOverrides(true);
+  doc["medical_ids"] = device::aircraftOverrides(false);
   doc["ac_show"] = ui::radar::aircraftShow();
   JsonArray key = doc["alt_key"].to<JsonArray>();
   for (size_t i = 0; i < ui::theme::kAltitudeStopCount; ++i) {
@@ -125,6 +136,11 @@ void handleState() {
     addTheme(ui::theme::kPresets[i], static_cast<uint8_t>(i));
   }
   addTheme(ui::theme::custom(), ui::theme::kCustomId);
+  doc["weatherCapable"] = weather::available();
+  doc["weather"] = device::showWeather();
+  doc["sweep"] = device::showSweep();
+  doc["clock"] = device::showClock();
+  doc["timezone"] = device::ukTimezone() ? "uk" : "utc";
   doc["brightness"] = device::brightness();
   doc["rotation"] = device::rotation();
   doc["invert"] = device::invertColors();
@@ -294,6 +310,14 @@ void handleSettings() {
       return;
     }
   }
+  if (srv.hasArg("adaptive")) ui::radar::setAdaptiveLabels(argBool("adaptive"));
+  for (bool police : {true, false}) {
+    const char* key = police ? "police_ids" : "medical_ids";
+    if (srv.hasArg(key) && !device::setAircraftOverrides(police, srv.arg(key).c_str())) {
+      sendResult(false, "Enter up to 192 characters of ICAO addresses or registrations, separated by commas or spaces");
+      return;
+    }
+  }
   if (srv.hasArg("ac_show")) {
     ui::radar::setAircraftShow(static_cast<uint8_t>(srv.arg("ac_show").toInt()));
   }
@@ -313,6 +337,10 @@ void handleSettings() {
   if (srv.hasArg("runways")) {
     ui::radar::setShowRunways(argBool("runways"));
   }
+  if (srv.hasArg("weather") && weather::available()) device::setShowWeather(srv.arg("weather") == "1");
+  if (srv.hasArg("sweep")) device::setShowSweep(srv.arg("sweep") == "1");
+  if (srv.hasArg("clock")) device::setShowClock(srv.arg("clock") == "1");
+  if (srv.hasArg("timezone")) device::setUkTimezone(srv.arg("timezone") == "uk");
   if (srv.hasArg("brightness")) {
     device::setBrightness(srv.arg("brightness").toInt());
     display_changed = true;
@@ -330,7 +358,7 @@ void handleSettings() {
     displayApplySettings();
   }
   if (refetch) {
-    adsb::requestRefresh();
+    adsb::syncFetchSettings();
   }
   // Redraw right away so the next screen copy already shows the change.
   if (ui::radarDisplayStreamFrame(nullptr, nullptr)) {
@@ -416,85 +444,111 @@ void handleMapUploadChunk() {
       }
       break;
     case UPLOAD_FILE_END:
-      s_map_upload_ok = s_map_upload_ok && mapstore::uploadEnd();
-      break;
+      break;  // Commit only after the multipart request finishes.
     default:  // aborted
       s_map_upload_ok = false;
-      mapstore::uploadEnd();  // discards the partial map
+      mapstore::uploadAbort();
       break;
   }
 }
 
 void handleMapUploadDone() {
-  const bool ok = s_map_upload_ok;
+  const bool ok = s_map_upload_ok && mapstore::uploadEnd();
+  if (!ok) mapstore::uploadAbort();
   s_map_upload_ok = false;
-  sendResult(ok, "The device did not accept the map (too large or damaged)");
+  sendResult(ok, "The radar could not save the map. Check free space and retry the download.");
 }
 
-/**
- * Firmware update: the app image is streamed into the spare firmware slot.
- * Settings, Wi-Fi and the map live elsewhere in flash and are not touched.
- */
+bool authorizationCurrent() {
+  return s_method != UpdateMethod::None && millis() - s_armed_at < kConfirmWindowMs;
+}
+
+bool validToken() {
+  char token[9];
+  snprintf(token, sizeof(token), "%08lx", static_cast<unsigned long>(s_token));
+  return authorizationCurrent() && s_server->arg("token") == token;
+}
+
+bool takeAuthorization(UpdateMethod method) {
+  if (!validToken() || !s_confirmed || s_method != method) return false;
+  s_method = UpdateMethod::None;
+  s_confirmed = false;
+  return true;
+}
+
+void handleUpdateStatus() {
+  JsonDocument doc;
+  doc["busy"] = update::busy();
+  doc["latest"] = update::latest();
+  doc["available"] = update::downloadAvailable();
+  doc["progress"] = update::progress();
+  doc["status"] = update::status();
+  doc["restart"] = update::restartReady();
+  doc["confirmed"] = validToken() && s_confirmed;
+  doc["waiting"] = validToken() && !s_confirmed;
+  String out;
+  serializeJson(doc, out);
+  noCache();
+  s_server->send(200, "application/json", out);
+}
+
+void handleUpdateArm() {
+  const String method = s_server->arg("method");
+  if ((method != "file" && method != "online") || update::busy() || update::restartReady() ||
+      authorizationCurrent() || (method == "online" && !update::downloadAvailable())) {
+    sendResult(false, "Update unavailable or another request is pending");
+    return;
+  }
+  bootButtonClearTaps();
+  s_armed_at = millis();
+  s_token = esp_random();
+  s_confirmed = false;
+  s_method = method == "file" ? UpdateMethod::File : UpdateMethod::Online;
+  char response[32];
+  snprintf(response, sizeof(response), "{\"token\":\"%08lx\"}", static_cast<unsigned long>(s_token));
+  noCache();
+  s_server->send(200, "application/json", response);
+}
+
 void handleUpdateChunk() {
   HTTPUpload& up = s_server->upload();
   switch (up.status) {
     case UPLOAD_FILE_START:
-      s_update_ok = false;
-      s_update_running = true;
+      if (s_upload_active) {
+        // Reject requests with more than one file and leave the boot slot alone.
+        s_upload_ok = false;
+        break;
+      }
+      s_upload_active = takeAuthorization(UpdateMethod::File) && update::beginUpload();
+      s_upload_complete = false;
+      s_upload_ok = s_upload_active;
       s_update_last_ms = millis();
-      s_update_error = "";
       break;
     case UPLOAD_FILE_WRITE:
       s_update_last_ms = millis();
-      if (up.totalSize == 0) {
-        // First block: make sure this is an app image and not the full
-        // (bootloader + app) image meant for USB flashing, which would brick
-        // the slot. App images carry a descriptor magic at offset 0x20.
-        const bool app_image =
-            up.currentSize >= 0x24 && up.buf[0] == 0xE9 && up.buf[0x20] == 0x32 &&
-            up.buf[0x21] == 0x54 && up.buf[0x22] == 0xCD && up.buf[0x23] == 0xAB;
-        if (!app_image) {
-          s_update_error = "That is not an update file. Use the file ending in -update.bin";
-        } else if ((up.buf[12] | (up.buf[13] << 8)) != CONFIG_IDF_FIRMWARE_CHIP_ID) {
-          s_update_error = "That update is for a different board (ESP32-C3 vs ESP32-S3)";
-        } else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
-          s_update_error = "No space for the update";
-        } else {
-          s_update_ok = true;
-        }
-      }
-      if (s_update_ok && Update.write(up.buf, up.currentSize) != up.currentSize) {
-        s_update_ok = false;
-        s_update_error = "Writing the update failed";
-        Update.abort();
-      }
+      if (s_upload_ok) s_upload_ok = update::writeUpload(up.buf, up.currentSize);
       break;
     case UPLOAD_FILE_END:
-      if (s_update_ok && !Update.end(true)) {
-        s_update_ok = false;
-        s_update_error = "The update file is damaged";
-      }
-      s_update_running = false;
+      s_upload_complete = true;
       break;
-    default:  // aborted
-      if (s_update_ok) {
-        Update.abort();
-      }
-      s_update_ok = false;
-      s_update_running = false;
-      s_update_error = "Upload interrupted";
+    default:
+      if (s_upload_active) update::abortUpload();
+      s_upload_active = s_upload_ok = s_upload_complete = false;
       break;
   }
 }
 
 void handleUpdateDone() {
-  const bool ok = s_update_ok;
-  s_update_ok = false;
-  s_update_running = false;
-  sendResult(ok, s_update_error[0] != '\0' ? s_update_error : "Update failed");
-  if (ok) {
-    s_reboot_pending = true;  // restart once this reply has gone out
+  if (!s_upload_active) {
+    sendResult(false, "Tap the radar button to confirm the upload");
+    return;
   }
+  const char* error = update::status();
+  const bool ok = s_upload_ok && s_upload_complete && update::finishUpload();
+  if (!s_upload_ok || !s_upload_complete) update::abortUpload();
+  if (s_upload_ok && s_upload_complete) error = update::status();
+  s_upload_active = s_upload_ok = s_upload_complete = false;
+  sendResult(ok, error);
 }
 
 /** Restart on request; leaves safe mode so the next start is a normal one. */
@@ -507,8 +561,7 @@ void handleRestart() {
 /** Removes the map in use (or map number `i` if given). */
 void handleMapDelete() {
   if (s_server->hasArg("all")) {
-    mapstore::removeAll();
-    sendResult(true, nullptr);
+    sendResult(mapstore::removeAll(), "Could not clear map storage");
     return;
   }
   const int index =
@@ -529,25 +582,39 @@ void registerRoutes(WebServer& server) {
   server.on("/api/map", HTTP_POST, handleMapUploadDone, handleMapUploadChunk);
   server.on("/api/map/delete", HTTP_POST, handleMapDelete);
   server.on("/api/restart", HTTP_POST, handleRestart);
-  if constexpr (config::kWebFirmwareUpdate) {
+  if (update::available()) {
+    server.on("/api/update/status", HTTP_GET, handleUpdateStatus);
+    server.on("/api/update/check", HTTP_POST, [] {
+      sendResult(!authorizationCurrent() && update::check(), "An update request is already active");
+    });
+    server.on("/api/update/arm", HTTP_POST, handleUpdateArm);
+    server.on("/api/update/install", HTTP_POST, [] {
+      sendResult(takeAuthorization(UpdateMethod::Online) && update::download(),
+                 "Tap the radar button to confirm an available update");
+    });
     server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
   }
 }
 
-bool updateInProgress() {
-  // The server does not always report a dropped connection: give up on an
-  // upload that has gone quiet, so aircraft data is not paused for good.
-  if (s_update_running && millis() - s_update_last_ms > 60000UL) {
-    s_update_running = false;
-    if (s_update_ok) {
-      Update.abort();
-      s_update_ok = false;
-    }
+void pollUpdateTimeout() {
+  if (s_upload_active && millis() - s_update_last_ms > 60000UL) {
+    update::abortUpload();
+    s_upload_active = s_upload_ok = s_upload_complete = false;
   }
-  return s_update_running;
+  if (!authorizationCurrent()) s_method = UpdateMethod::None;
 }
 
-bool rebootPending() { return s_reboot_pending; }
+bool updateAwaitingTap() { return authorizationCurrent() && !s_confirmed; }
+
+bool consumeUpdateTap(uint32_t pressed, uint32_t held) {
+  if (!updateAwaitingTap() || held >= 700 || static_cast<int32_t>(pressed - s_armed_at) < 0) return false;
+  s_confirmed = true;
+  return true;
+}
+
+bool updateInProgress() { return update::busy(); }
+
+bool rebootPending() { return s_reboot_pending || update::restartReady(); }
 
 bool consumeRestartRequest() {
   const bool needed = s_restart_needed;

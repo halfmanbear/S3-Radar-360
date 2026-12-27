@@ -1,0 +1,57 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "services/weather.h"
+#include "ui/radar_theme.h"
+
+namespace services::weather {
+
+constexpr int kTile = 256;
+constexpr int kMaxTilesPerAxis = 3;
+constexpr double kPi = 3.141592653589793;
+constexpr double kMercatorLimit = 85.05112878;
+
+struct Sampling {
+  int x[kSide];
+  int y[kSide];
+  int zoom;
+};
+
+inline bool project(View view, Sampling& sample) {
+  // Invert the renderer's local, cosine-scaled projection before Mercator.
+  if (fabs(view.lat) > kMercatorLimit) return false;
+  const double cos_lat = cos(view.lat * kPi / 180);
+  const double deg_per_px = view.outer_km / (111.0 * ui::radar::kGridOuterRadius);
+  for (int zoom = 7; zoom >= 0; --zoom) {
+    const int world = kTile << zoom;
+    for (int i = 0; i < kSide; ++i) {
+      const double screen = i * kStep + kStep / 2 - ui::radar::kCenterX;
+      const double lon = view.lon + screen * deg_per_px / cos_lat;
+      const double lat = view.lat - screen * deg_per_px;
+      sample.x[i] = static_cast<int>(floor((lon + 180) * world / 360));
+      sample.y[i] = -1;
+      if (fabs(lat) <= kMercatorLimit) {
+        const double merc = asinh(tan(lat * kPi / 180));
+        sample.y[i] = std::min(world - 1, std::max(0, static_cast<int>((1 - merc / kPi) * world / 2)));
+      }
+    }
+    int min_y = world;
+    int max_y = 0;
+    for (int y : sample.y) {
+      if (y < 0) continue;
+      min_y = std::min(min_y, y);
+      max_y = std::max(max_y, y);
+    }
+    if (min_y < world && max_y - min_y < (kMaxTilesPerAxis - 1) * kTile &&
+        sample.x[kSide - 1] - sample.x[0] < (kMaxTilesPerAxis - 1) * kTile) {
+      sample.zoom = zoom;
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace services::weather

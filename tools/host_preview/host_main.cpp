@@ -12,6 +12,7 @@
 #include "hardware/display_font.h"
 #include "services/adsb_store.h"
 #include "services/device_settings.h"
+#include "services/weather_sampling.h"
 #include "ui/map_layer.h"
 #include "services/radar_location.h"
 #include "ui/radar_display.h"
@@ -82,7 +83,8 @@ bool feed(const std::string& json_path, bool military_only) {
   }
   static services::adsb::Aircraft parsed[services::adsb::kMaxAircraft];
   const size_t n = services::adsb::parseAircraft(
-      doc["ac"].as<JsonArray>(), parsed, services::adsb::kMaxAircraft, military_only);
+      doc["ac"].as<JsonArray>(), parsed, services::adsb::kMaxAircraft, military_only,
+      services::location::lat(), services::location::lon());
   services::adsb::publish(parsed, n);
   std::printf("%s: %u aircraft%s\n", json_path.c_str(), static_cast<unsigned>(n),
               military_only ? " (military only)" : "");
@@ -93,12 +95,46 @@ bool feed(const std::string& json_path, bool military_only) {
 
 // --- stand-ins for the device identity (normally derived from the chip's MAC)
 namespace services::device {
+const char* aircraftOverrides(bool) { return ""; }
 uint8_t brightness() { return 255; }
+bool showWeather() { return std::getenv("C3_WEATHER") != nullptr; }
+bool showSweep() { return std::getenv("C3_SWEEP") != nullptr; }
+bool showClock() { return true; }
 const char* name() { return "plane-radar-a1b2"; }
 const char* hostname() { return "plane-radar-a1b2"; }
 const char* hostUrl() { return "plane-radar-a1b2.local"; }
 const char* setupApName() { return "PlaneRadar-A1B2"; }
 }  // namespace services::device
+
+namespace services::weather {
+bool available() { return services::device::showWeather(); }
+
+Frame snapshot(View view, Mode mode, uint32_t) {
+  if (mode == Mode::Off) return {};
+  Sampling sampling;
+  if (!project(view, sampling)) return {nullptr, 0, State::Unavailable};
+  static uint16_t pixels[kPixels];
+  // A synthetic echo anchored 4 km east and 3 km north of the radar.
+  Sampling echo;
+  const float lat = view.lat + 3.0f / 111.0f;
+  const float lon = view.lon + 4.0f / (111.0f * cos(view.lat * kPi / 180));
+  if (!project({lat, lon, view.outer_km}, echo)) return {nullptr, 0, State::Unavailable};
+  const int scale = 1 << (sampling.zoom - std::min(sampling.zoom, echo.zoom));
+  const int echo_scale = 1 << (echo.zoom - std::min(sampling.zoom, echo.zoom));
+  const int cx = echo.x[kSide / 2] * scale / echo_scale;
+  const int cy = echo.y[kSide / 2] * scale / echo_scale;
+  for (int y = 0; y < kSide; ++y) {
+    for (int x = 0; x < kSide; ++x) {
+      const int dx = sampling.x[x] - cx;
+      const int dy = sampling.y[y] - cy;
+      const int d2 = dx * dx + 2 * dy * dy;
+      pixels[y * kSide + x] = d2 < 12 ? ui::radar::rgb565(45, 117, 249)
+          : d2 < 36 ? ui::radar::rgb565(94, 201, 250) : 0;
+    }
+  }
+  return {pixels, 1784550600, State::Ready};
+}
+}  // namespace services::weather
 
 bool displayFontInit() { return true; }
 const lgfx::IFont* uiFont(UiFont font) { return &g_fonts[static_cast<size_t>(font)]; }
@@ -132,11 +168,11 @@ int main(int argc, char** argv) {
   tft.init();
   tft.setTextWrap(false);
 
-  statusScreenPortal();
+  statusScreenPortal(services::device::setupApName());
   savePanel(out_dir + "/status_portal.bmp");
   statusScreenConnectingBegin("MyHomeNetwork");
   savePanel(out_dir + "/status_connecting.bmp");
-  statusScreenConnected("MyHomeNetwork", "192.168.1.57", 8080);
+  statusScreenConnected("192.168.1.57", 8080);
   savePanel(out_dir + "/status_connected.bmp");
   statusScreenConnectFailed();
   savePanel(out_dir + "/status_failed.bmp");
@@ -168,18 +204,36 @@ int main(int argc, char** argv) {
   ui::radarDisplayInit();
 
   // Successive snapshots (5 s apart) so trails build up like on the device.
+  const bool replay = std::getenv("C3_REPLAY") != nullptr;
   for (int i = 7; i < argc; ++i) {
     s_now += 5000;
     if (!feed(argv[i], mil)) {
       return 1;
     }
+    if (replay) {
+      ui::radarDisplayDraw();
+      savePanel(out_dir + "/replay-" + std::to_string(i - 7) + ".bmp");
+      for (int ms = 250; ms < 5000; ms += 250) {
+        s_now += 250;
+        ui::radarDisplayRefreshAircraft();
+      }
+      s_now -= 4750;
+    }
   }
-  s_now += 1200;
+  s_now += replay ? 4750 : 1200;
   if (const char* extra = std::getenv("C3_ADD_MS")) {
     s_now += static_cast<unsigned long>(std::atol(extra));  // e.g. to catch a blink phase
   }
   ui::radarDisplayDraw();
   savePanel(out_dir + "/radar.bmp");
+
+  if (services::weather::available()) {
+    ui::radarDisplaySetWeatherPage(true);
+    ui::radarDisplayDraw();
+    savePanel(out_dir + "/weather.bmp");
+    ui::radarDisplaySetWeatherPage(false);
+    ui::radarDisplayDraw();
+  }
 
   std::ofstream stream(out_dir + "/radar_stream.bmp", std::ios::binary);
   writeBmpHeader(stream, 360, 360);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 /** True when the next boot should show the setup screen first (after credential reset). */
 bool wifiShowsSetupScreenOnBoot();
 void wifiResetCredentialsAndReboot();
@@ -12,7 +14,8 @@ void wifiLoop();
 bool wifiBootButtonPressed();
 /** GPIO + interrupt setup; call once early in setup(). */
 void bootButtonInit();
-/** Latched short tap (survives blocking HTTP/display work). */
-bool bootButtonConsumeTap();
+/** Oldest debounced release and its duration, captured independently of rendering. */
+bool bootButtonConsumeTap(uint32_t& released, uint32_t& held);
+void bootButtonClearTaps();
 /** Call each loop iteration; triggers WiFi reset on long hold. */
 void bootButtonPollLongPress();

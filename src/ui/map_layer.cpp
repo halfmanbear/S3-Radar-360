@@ -121,8 +121,8 @@ uint32_t crc32(const uint8_t* data, size_t len) {
   return ~crc;
 }
 
-bool validate(const uint8_t* blob, size_t max_len, Info* out) {
-  if (blob == nullptr || max_len < kHeaderSize || memcmp(blob, "C3MP", 4) != 0 ||
+bool validate(const uint8_t* blob, size_t max_len, Info* out, const char* magic) {
+  if (blob == nullptr || max_len < kHeaderSize || memcmp(magic != nullptr ? magic : reinterpret_cast<const char*>(blob), "C3MP", 4) != 0 ||
       blob[4] != kVersion) {
     return false;
   }

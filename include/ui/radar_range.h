@@ -61,6 +61,8 @@ enum AircraftShow : uint8_t {
   kShowTrail = 1 << 4,      // the dots behind it
   kAircraftShowAll = 0x1F,
 };
+bool adaptiveLabels();
+void setAdaptiveLabels(bool on);
 uint8_t aircraftShow();
 void setAircraftShow(uint8_t mask);
 

@@ -139,14 +139,16 @@ void formatAltitudeTag(const JsonObject& plane, char* out, size_t out_len) {
   }
 }
 
-uint32_t parseHex(const JsonObject& plane) {
+uint32_t parseHex(const JsonObject& plane, bool& non_icao) {
   if (!plane["hex"].is<const char*>()) {
     return 0;
   }
   const char* s = plane["hex"].as<const char*>();
-  if (*s == '~') {
+  non_icao = *s == '~';
+  if (non_icao) {
     ++s;  // non-ICAO (TIS-B / anonymised) address
   }
+  if (strlen(s) != 6 || strspn(s, "0123456789abcdefABCDEF") != 6) return 0;
   return static_cast<uint32_t>(strtoul(s, nullptr, 16));
 }
 
@@ -203,6 +205,10 @@ uint8_t pickEmergency(const JsonObject& plane) {
 }
 
 void fillTagFields(Aircraft* ac, const JsonObject& plane) {
+  const char* registration = plane["r"] | "";
+  if (strlen(registration) < sizeof(ac->registration)) {
+    copyJsonStringTrimmed(plane, "r", ac->registration, sizeof(ac->registration));
+  }
   copyJsonStringTrimmed(plane, "flight", ac->callsign, sizeof(ac->callsign));
   if (ac->callsign[0] == '\0') {
     copyJsonStringTrimmed(plane, "hex", ac->callsign, sizeof(ac->callsign));
@@ -276,29 +282,49 @@ void init() {
 
 size_t aircraftCount() { return s_aircraft_count; }
 
-unsigned long lastUpdateMs() { return s_last_update_ms; }
+unsigned long lastUpdateMs() {
+  lock();
+  const auto updated = s_last_update_ms;
+  unlock();
+  return updated;
+}
+
+void invalidateSnapshot() {
+  lock();
+  s_last_update_ms = 0;
+  s_aircraft_count = 0;
+  unlock();
+}
 
 void buildFilter(JsonDocument& filter) {
   JsonObject f = filter["ac"].add<JsonObject>();
   for (const char* key :
        {"lat", "lon", "true_heading", "mag_heading", "track", "dir", "gs",
         "tas", "ias", "alt_baro", "alt_geom", "baro_rate", "geom_rate",
-        "seen_pos", "flight", "hex", "t", "category", "dbFlags", "squawk",
+        "seen_pos", "r", "flight", "hex", "t", "category", "dbFlags", "squawk",
         "emergency"}) {
     f[key] = true;
   }
 }
 
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
-                     bool military_only) {
+                     bool military_only, double center_lat, double center_lon) {
+  if (max_out == 0) return 0;
+  const double lon_scale = std::cos(center_lat * 0.0174532925199433);
+  const auto distance = [=](float lat, float lon) {
+    const double dx = std::remainder(lon - center_lon, 360.0) * lon_scale;
+    const double dy = lat - center_lat;
+    return dx * dx + dy * dy;
+  };
+  const auto better = [&](const Aircraft& a, const Aircraft& b) {
+    if ((a.emergency != 0) != (b.emergency != 0)) return a.emergency != 0;
+    return distance(a.lat, a.lon) < distance(b.lat, b.lon);
+  };
   size_t n = 0;
   if (ac.isNull()) {
     return 0;
   }
   for (JsonObject plane : ac) {
-    if (n >= max_out) {
-      break;
-    }
     if (!plane["lat"].is<float>() || !plane["lon"].is<float>()) {
       continue;
     }
@@ -312,29 +338,42 @@ size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
     if (military_only && !military && emergency == 0) {
       continue;
     }
-    out[n].military = military;
-    out[n].emergency = emergency;
-    out[n].hex = parseHex(plane);
-    out[n].shape = pickShape(plane);
-    out[n].trail_count = 0;
-    fillAltitude(&out[n], plane);
+    Aircraft candidate{};
+    candidate.military = military;
+    candidate.emergency = emergency;
+    candidate.hex = parseHex(plane, candidate.non_icao);
+    candidate.shape = pickShape(plane);
+    candidate.trail_count = 0;
+    fillAltitude(&candidate, plane);
 
-    out[n].lat = plane["lat"].as<float>();
-    out[n].lon = plane["lon"].as<float>();
-    out[n].nose_deg = pickNoseHeading(plane);
-    out[n].track_deg = pickTrackHeading(plane);
-    out[n].gs_knots = pickGroundSpeed(plane);
+    candidate.lat = plane["lat"].as<float>();
+    candidate.lon = plane["lon"].as<float>();
+    if (!std::isfinite(candidate.lat) || !std::isfinite(candidate.lon) ||
+        std::fabs(candidate.lat) > 90.0f || std::fabs(candidate.lon) > 180.0f) {
+      continue;
+    }
+    candidate.nose_deg = pickNoseHeading(plane);
+    candidate.track_deg = pickTrackHeading(plane);
+    candidate.gs_knots = pickGroundSpeed(plane);
 
     // seen_pos: seconds since this position was measured. Use it as the
-    // dead-reckoning age offset, capped so a very stale fix isn't flung far.
+    // dead-reckoning age offset and drop fixes past the freshness limit.
     float seen_pos = 0.0f;
     readJsonFloat(plane, "seen_pos", &seen_pos);
     if (seen_pos < 0.0f) seen_pos = 0.0f;
-    if (seen_pos > 30.0f) seen_pos = 30.0f;
-    out[n].pos_age_ms = static_cast<uint32_t>(seen_pos * 1000.0f);
+    if (!std::isfinite(seen_pos) || seen_pos * 1000.0f > config::kAdsbStaleMs) continue;
+    candidate.pos_age_ms = static_cast<uint32_t>(seen_pos * 1000.0f);
 
-    fillTagFields(&out[n], plane);
-    ++n;
+    fillTagFields(&candidate, plane);
+    if (n < max_out) {
+      out[n++] = candidate;
+    } else {
+      size_t worst = 0;
+      for (size_t i = 1; i < n; ++i) {
+        if (better(out[worst], out[i])) worst = i;
+      }
+      if (better(candidate, out[worst])) out[worst] = candidate;
+    }
   }
   return n;
 }
@@ -371,8 +410,11 @@ const char* squawkText(uint8_t emergency) {
 size_t alerts(Alert* out, size_t max_out) {
   size_t n = 0;
   lock();
-  for (size_t i = 0; i < s_aircraft_count && n < max_out; ++i) {
-    if (s_aircraft[i].emergency != 0) {
+  const unsigned long age = millis() - s_last_update_ms;
+  for (size_t i = 0; i < s_aircraft_count && n < max_out &&
+                     age <= config::kAdsbStaleMs; ++i) {
+    if (s_aircraft[i].emergency != 0 &&
+        s_aircraft[i].pos_age_ms <= config::kAdsbStaleMs - age) {
       memcpy(out[n].callsign, s_aircraft[i].callsign, sizeof(out[n].callsign));
       out[n].emergency = s_aircraft[i].emergency;
       ++n;
