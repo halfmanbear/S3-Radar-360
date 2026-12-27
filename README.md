@@ -12,14 +12,14 @@ The [preview tools](#readme-images) render the firmware and web page using fixed
 
 ## Firmware downloads
 
-[**v0.15.21**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.21) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
+[**v0.15.22**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.22) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
 
 | What's on the radar now? | Download | How to install |
 |---|---|---|
-| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.21/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
-| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.21/s3-radar-360-v0.15.21-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
+| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
+| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/s3-radar-360-v0.15.22-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
 
-Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.21/s3-radar-360-v0.15.21.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
+Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/s3-radar-360-v0.15.22.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
 
 > The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
 
@@ -141,7 +141,7 @@ esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16
 
 ```bash
 esptool.py --chip esp32s3 --port PORT --baud 921600 erase_flash
-esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.21-rd03-full.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.22-rd03-full.bin
 ```
 
 If you built the firmware yourself, substitute `.pio/build/rd03/firmware-merged.bin` for the downloaded filename.
@@ -361,7 +361,7 @@ Switch on **Daylight theme by day** to draw Daylight from sunrise to sunset at t
 
 ![Amber update badge and the physical confirmation countdown, with illustrative version numbers](docs/images/update.png)
 
-**If a GitHub download stalls at 0% on v0.15.20 or earlier**, download the [v0.15.21 OTA package](#firmware-downloads) and use **Upload update file** in the web UI. The radar uses the downloader in the installed firmware, so the fix applies to subsequent updates.
+**If a GitHub download stalls at 0% on v0.15.20 or earlier**, download the [v0.15.22 OTA package](#firmware-downloads) and use **Upload update file** in the web UI. The radar uses the downloader in the installed firmware, so the fix applies to subsequent updates.
 
 From v0.15.18 onward, once Wi-Fi connects, the radar checks the latest stable GitHub release. It repeats daily and retries failures after one minute, doubling the delay up to one hour. An amber **UPD** badge and a web banner indicate a newer RD03 package. Background checks only read release metadata.
 

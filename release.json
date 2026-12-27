@@ -1,9 +1,9 @@
 {
-  "version": "0.15.21",
+  "version": "0.15.22",
   "highlights": [
-    "GitHub download fix",
-    "Serial transfer logs",
-    "If stuck at 0 percent",
-    "Upload .pru via web UI"
+    "Clearer update text",
+    "Brighter status labels",
+    "Larger countdown",
+    "Improved Wi-Fi screens"
   ]
 }
