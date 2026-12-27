@@ -8,6 +8,9 @@ namespace ui::canvas {
 LGFX_Sprite s_band(&tft);
 uint16_t* s_px = nullptr;
 int s_by = 0;
+#ifdef RADAR_RETAINED
+MapRecorder* recorder = nullptr;
+#endif
 
 void fillSpan(int x0, int x1, int y, uint16_t color) {
   const int ly = y - s_by;
@@ -143,6 +146,16 @@ void thinLine(int x0, int y0, int x1, int y1, const LineStyle& style, int clip_r
     const int dx = x - cx;
     const int dy = y - cy;
     if (dx * dx + dy * dy <= clip_sq) {
+#ifdef RADAR_RETAINED
+      if (recorder && a && rowsVisible(y, y)) {
+        if (recorder->used < recorder->capacity) {
+          recorder->samples[recorder->used++] = {
+              static_cast<uint16_t>((y - s_by) * kW + x), style.color, static_cast<uint16_t>(a)};
+        } else {
+          recorder->overflow = true;
+        }
+      }
+#endif
       blendPx(x, y, style.color, a);
     }
   };

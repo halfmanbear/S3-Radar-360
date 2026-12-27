@@ -4,6 +4,7 @@
 
 #include "hardware/display.h"
 #include "ui/radar_theme.h"
+#include "ui/radar_display.h"
 
 /**
  * The strip ("band") the radar is rasterised into, plus integer-only drawing
@@ -55,6 +56,20 @@ void fillDisc(int cx, int cy, int r, uint16_t color);
 void ring(int cx, int cy, int r, int half_w16, uint16_t color, uint32_t a_max = 32);
 /** Anti-aliased filled dot; r16 = radius in 1/16 px. */
 void spot(int cx, int cy, int r16, uint16_t color, uint32_t a_max = 32);
+
+#ifdef RADAR_RETAINED
+// Record map samples in draw order. An alpha composite cannot in general
+// be collapsed into a single RGB565 pixel without changing rounding.
+struct MapSample {
+  uint16_t offset, color, alpha;
+};
+struct MapRecorder {
+  MapSample* samples;
+  size_t used, capacity;
+  bool overflow;
+};
+extern MapRecorder* recorder;
+#endif
 
 /** Line style for thinLine(). */
 struct LineStyle {

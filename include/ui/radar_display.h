@@ -3,13 +3,27 @@
 #include <cstddef>
 #include <cstdint>
 
+#if defined(RD03_FAST_DISPLAY) && (defined(BOARD_GEEKMAGIC_RD03) || defined(PLANE_RADAR_HOST))
+#define RADAR_RETAINED
+#endif
+
 namespace ui {
+
+struct DisplayStats {
+  bool retained = false;
+  uint32_t actions = 0, action_us = 0;
+  float fps = 0, refresh_hz = 0;
+  uint32_t prepare_us = 0, render_us = 0, transfer_us = 0, pixels = 0;
+};
+const DisplayStats& displayStats();
+void invalidateDisplay();
 
 /** Allocate the strip buffer. Call once at boot, before Wi-Fi fragments the heap. */
 bool radarDisplayInit();
 
 /** Compose a fresh frame (grid, runways, aircraft) and send it to the panel. */
 void radarDisplayDraw();
+void radarDisplayAction(uint32_t recognized);
 void radarDisplayAdvanceDetail();
 void radarDisplaySetWeatherPage(bool enabled);
 
@@ -30,7 +44,7 @@ size_t radarDisplayInRangeCount();
 size_t radarDisplayBeyondCount();
 
 /**
- * Re-render the frame that is currently on the panel, strip by strip, as
+ * Stream the frame that is currently on the panel, strip by strip, as
  * little-endian RGB565 rows (top to bottom) - used for the web page mirror.
  * `sink` returns false to abort. Returns false if the radar is not on screen.
  * Pass a null sink to just ask whether a frame is available.

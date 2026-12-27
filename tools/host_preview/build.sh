@@ -10,6 +10,7 @@ libs="$root/.pio/libdeps/supermini"
 lgfx="${LOVYANGFX_SRC:-$libs/LovyanGFX/src}"
 json="${ARDUINOJSON_SRC:-$libs/ArduinoJson/src}"
 obj="$here/.obj"
+if [ "${RD03_FAST_DISPLAY:-0}" = 1 ]; then obj="$obj/fast"; fi
 mkdir -p "$obj"
 
 backend=(-DLGFX_LINUX_FB)
@@ -28,6 +29,7 @@ fi
 flags=(-std=gnu++17 -O2 -w -DPLANE_RADAR_HOST "${backend[@]}"
        -I"$here" -I"$root/include" -I"$lgfx" -I"$json")
 
+if [ "${RD03_FAST_DISPLAY:-0}" = 1 ]; then flags+=(-DRD03_FAST_DISPLAY); fi
 srcs=("$here/host_main.cpp"
       "$root/src/ui/radar_display.cpp" "$root/src/ui/runway_overlay.cpp"
       "$root/src/ui/strip_canvas.cpp" "$root/src/ui/map_layer.cpp" "$root/src/ui/theme.cpp"

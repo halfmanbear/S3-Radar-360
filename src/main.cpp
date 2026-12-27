@@ -44,10 +44,17 @@ unsigned long g_wifi_down_since = 0;
 unsigned long g_last_reconnect_ms = 0;
 unsigned long g_last_redraw_ms = 0;
 
-bool radarRedrawDue() {
+unsigned long redrawInterval() {
   constexpr unsigned long kSweepFrameIntervalMs = 50;
   const bool animate = !g_weather_page && services::device::showSweep();
-  const unsigned long interval = animate ? kSweepFrameIntervalMs : config::kRadarRedrawIntervalMs;
+#ifdef RADAR_RETAINED
+  if (ui::displayStats().retained && !animate) return 100;
+#endif
+  return animate ? kSweepFrameIntervalMs : config::kRadarRedrawIntervalMs;
+}
+
+bool radarRedrawDue() {
+  const unsigned long interval = redrawInterval();
   const unsigned long now = millis();
   if (now - g_last_redraw_ms < interval) return false;
   g_last_redraw_ms = now;
@@ -90,20 +97,31 @@ void onRangeTap() {
 
   services::adsb::syncFetchSettings();
   updateWeatherRequest();
-  if (!services::weather::available() && g_radar_visible && WiFi.status() == WL_CONNECTED) {
+  if (!ui::displayStats().retained && !services::weather::available() &&
+      g_radar_visible && WiFi.status() == WL_CONNECTED) {
     ui::radarDisplayDraw();
     g_last_redraw_ms = millis();
   }
 }
 
+void redrawAfterAction(uint32_t recognized) {
+  if (ui::displayStats().retained && g_radar_visible && !services::web::updateAwaitingTap()) {
+    g_last_redraw_ms = millis();
+    ui::radarDisplayAction(recognized);
+  }
+}
+
 void applyTap(services::extras::TapAction action) {
   using services::extras::TapAction;
+  if (action != TapAction::Range && action != TapAction::Page) return;
+  const uint32_t recognized = micros();
   if (action == TapAction::Range) onRangeTap();
   if (action == TapAction::Page) {
     g_weather_page = !g_weather_page;
     ui::radarDisplaySetWeatherPage(g_weather_page);
     updateWeatherRequest();
   }
+  redrawAfterAction(recognized);
 }
 
 void handleBootButton() {
@@ -117,7 +135,11 @@ void handleBootButton() {
     }
     if (held >= 700) {
       applyTap(g_taps.tick(released, false));
-      if (g_radar_visible && !g_weather_page) ui::radarDisplayAdvanceDetail();
+      if (g_radar_visible && !g_weather_page) {
+        const uint32_t recognized = micros();
+        ui::radarDisplayAdvanceDetail();
+        redrawAfterAction(recognized);
+      }
       continue;
     }
     if (g_info_screen_until_ms) {
@@ -266,5 +288,13 @@ void loop() {
     }
   }
 
+#ifdef RADAR_RETAINED
+  if (ui::displayStats().retained && g_radar_visible) {
+    const auto elapsed = millis() - g_last_redraw_ms;
+    const auto interval = redrawInterval();
+    delay(elapsed >= interval ? 1 : std::min(5UL, interval - elapsed));
+    return;
+  }
+#endif
   delay(10);
 }

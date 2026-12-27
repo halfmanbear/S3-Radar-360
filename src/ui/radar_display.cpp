@@ -1,6 +1,9 @@
 #include "ui/radar_display.h"
 
 #include <Arduino.h>
+#ifdef RADAR_RETAINED
+#include "ui/retained_display.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -66,6 +69,10 @@ using namespace canvas;
 inline const theme::Palette& pal() { return theme::palette(); }
 
 bool s_band_ready = false;
+DisplayStats stats;
+#ifdef RADAR_RETAINED
+RetainedDisplay retained;
+#endif
 
 void wideLine(int x0, int y0, int x1, int y1, float half_w, uint16_t color) {
   const int pad = static_cast<int>(half_w) + 2;
@@ -518,8 +525,42 @@ bool layoutTag(size_t self, bool detail, bool emergency_fallback = false) {
 
   int w = 0;
   int h = 0;
+#ifdef RADAR_RETAINED
+  // Only reuse the preferred side. A changed neighbour can make an earlier
+  // candidate viable, so always recheck collisions and retry in normal order.
+  struct LabelCache {
+    char call[9], type[5], alt[12];
+    int x, y, side, flags, width;
+    Rect tag;
+  };
+  static LabelCache labels[services::adsb::kMaxAircraft]{};
+  auto& last = labels[self];
+  const int flags = item.show_call | (item.show_type << 1) | (item.show_alt << 2) |
+                    ((item.climb != 0) << 3) | (plane.emergency << 4);
+  if (retained.active() && item.side >= 0 && last.width && last.side == item.side &&
+      last.flags == flags && last.x == item.x && last.y == item.y &&
+      !strcmp(last.call, plane.callsign) && !strcmp(last.type, plane.type) &&
+      !strcmp(last.alt, plane.alt) && tagSpotFree(last.tag, self)) {
+    item.tag = last.tag;
+    item.has_tag = true;
+    return true;
+  }
+#endif
   measureTag(plane, item, &w, &h);
   item.has_tag = w && placeTag(self, w, h);
+#ifdef RADAR_RETAINED
+  if (retained.active() && item.has_tag) {
+    memcpy(last.call, plane.callsign, sizeof(last.call));
+    memcpy(last.type, plane.type, sizeof(last.type));
+    memcpy(last.alt, plane.alt, sizeof(last.alt));
+    last.x = item.x;
+    last.y = item.y;
+    last.side = item.side;
+    last.flags = flags;
+    last.width = w;
+    last.tag = item.tag;
+  }
+#endif
   if (emergency_fallback && !item.has_tag && item.show_squawk) {
     // A stack of co-located aircraft can block all eight local tag positions.
     for (int y = 112; y <= 286 && !item.has_tag; y += h + 2) {
@@ -733,6 +774,9 @@ void refreshStaticLayer() {
     return;
   }
   s_static_key = key;
+#ifdef RADAR_RETAINED
+  retained.rebuild = true;
+#endif
   runway::collect(s_runways, &s_runway_count, s_runway_labels, &s_runway_label_count);
   map::prepare(key.map_layers);
   placeMapLabels();
@@ -1019,12 +1063,53 @@ void drawSweep() {
            kCy + lroundf(s_sweep_head.y * kRingR), {kGreen, 20, false}, kRingR);
 }
 
+#ifdef RADAR_RETAINED
+// A sweep sector stays in one half of the circle unless it crosses an
+// axis. Include the centre and a two-pixel margin for the antialiased ray.
+bool sweepInBand() {
+  if (!s_sweep_visible) return false;
+  const float head = s_sweep_head.y, tail = s_sweep_tail.y;
+  const bool vertical = s_sweep_head.x * s_sweep_tail.x <= 0;
+  const float lo = vertical && head < 0 ? -1.0f : std::min(0.0f, std::min(head, tail));
+  const float hi = vertical && head > 0 ? 1.0f : std::max(0.0f, std::max(head, tail));
+  return rowsVisible(kCy + int(lo * kRingR) - 2, kCy + int(hi * kRingR) + 2);
+}
+#endif
+
 void drawGrid() {
-  s_band.fillScreen(pal().bezel);
-  fillDisc(kCx, kCy, kRingR, pal().scope);
+#ifdef RADAR_RETAINED
+  // Each strip holds either the bare scope (dynamic) or the complete grid.
+  // Rebuild when the sweep enters or leaves it. Never blend over map ink.
+  static bool dynamic[radar::kBandCount]{};
+  const int band = s_by / kBandH;
+  const bool animated = s_weather.pixels || sweepInBand();
+  auto* cache = retained.active() ? retained.background + s_by * kW : nullptr;
+  constexpr size_t bytes = kW * kBandH * 2;
+  if (cache && !retained.rebuild && dynamic[band] == animated) {
+    memcpy(s_px, cache, bytes);
+    if (!animated) return;
+  } else
+#endif
+  {
+    s_band.fillScreen(pal().bezel);
+    fillDisc(kCx, kCy, kRingR, pal().scope);
+#ifdef RADAR_RETAINED
+    if (cache) {
+      dynamic[band] = animated;
+      if (animated) memcpy(cache, s_px, bytes);
+    }
+#endif
+  }
   drawWeather();
   drawSweep();
+#ifdef RADAR_RETAINED
+  if (!retained.replayMap(band)) {
+    map::drawLines();
+    retained.finishMap(band);
+  }
+#else
   map::drawLines();
+#endif
 
   // Crosshair first so the rings cross over it cleanly.
   if (rowsVisible(kCy, kCy)) {
@@ -1050,6 +1135,9 @@ void drawGrid() {
     const TickMark& t = s_ticks[i];
     wideLine(t.x0, t.y0, t.x1, t.y1, 0.8f, pal().tick);
   }
+#ifdef RADAR_RETAINED
+  if (cache && !animated) memcpy(cache, s_px, bytes);
+#endif
 }
 
 void drawRunways() {
@@ -1272,14 +1360,40 @@ void presentFrame() {
     level = 1;
   }
   auto& canvas = displayCanvas();
+  stats.transfer_us = 0;
+  stats.pixels = kW * kBandH * radar::kBandCount;
+#ifdef RADAR_RETAINED
+  if (retained.active()) {
+    static theme::Palette colors{};
+    if (memcmp(&colors, &pal(), sizeof(colors))) {
+      retained.rebuild = true;
+      colors = pal();
+    }
+    retained.begin(level);
+    canvas.startWrite();
+    for (int band = 0; band < radar::kBandCount; ++band) {
+      renderBand(band);
+      retained.submit();
+    }
+    const uint32_t finish = micros();
+    canvas.waitDMA();
+    canvas.endWrite();
+    stats.transfer_us = retained.transferUs + uint32_t(micros() - finish);
+    stats.pixels = retained.pixels;
+    retained.dirty = retained.rebuild = false;
+    return;
+  }
+#endif
   canvas.startWrite();
   for (int band = 0; band < radar::kBandCount; ++band) {
     renderBand(band);
     if (level < 32) {
       dimBand(level);
     }
+    const uint32_t transfer = micros();
     s_band.pushSprite(&canvas, 0, band * kBandH);
     canvas.waitDMA();  // the strip buffer is reused for the next band
+    stats.transfer_us += uint32_t(micros() - transfer);
   }
   canvas.endWrite();
   displayPresent();
@@ -1298,19 +1412,45 @@ bool radarDisplayInit() {
     return false;
   }
   s_band.setTextWrap(false);
+#ifdef RADAR_RETAINED
+  retained.init();
+  stats.retained = retained.active();
+  if (!stats.retained) Serial.println("radar: using full strips");
+#endif
   s_band_ready = true;
   return true;
 }
 
-void radarDisplayHidden() { s_frame_valid = false; }
+const DisplayStats& displayStats() { return stats; }
+
+void invalidateDisplay() {
+#ifdef RADAR_RETAINED
+  retained.dirty = retained.rebuild = true;
+#endif
+}
+
+void radarDisplayHidden() {
+  s_frame_valid = false;
+  stats.fps = stats.refresh_hz = 0;
+  invalidateDisplay();
+}
 
 void radarDisplayAdvanceDetail() {
   if (!s_weather_page && s_adaptive.compact()) ++s_detail_steps;
 }
 
-void radarDisplaySetWeatherPage(bool enabled) { s_weather_page = enabled; }
+void radarDisplaySetWeatherPage(bool enabled) {
+  if (enabled != s_weather_page) invalidateDisplay();
+  s_weather_page = enabled;
+}
 
 void radarDisplaySetNotice(const char* text) { s_notice = text; }
+
+void radarDisplayAction(uint32_t recognized) {
+  ++stats.actions;
+  stats.action_us = uint32_t(micros() - recognized);
+  radarDisplayDraw();
+}
 
 void radarDisplayDraw() {
   if (!radarDisplayInit()) {
@@ -1318,8 +1458,20 @@ void radarDisplayDraw() {
   }
   const unsigned long started = micros();
   buildFrame();
+  stats.prepare_us = uint32_t(micros() - started);
   presentFrame();
   const uint32_t took = static_cast<uint32_t>(micros() - started);
+  stats.render_us = took - stats.prepare_us - stats.transfer_us;
+  static uint32_t since = millis(), frames = 0, attempts = 0;
+  ++attempts;
+  const uint32_t now = millis();
+  if (stats.pixels) ++frames;
+  if (now - since >= 1000) {
+    stats.fps = frames * 1000.0f / (now - since);
+    stats.refresh_hz = attempts * 1000.0f / (now - since);
+    attempts = frames = 0;
+    since = now;
+  }
   s_frame_us = s_frame_us == 0 ? took : (s_frame_us * 7 + took) / 8;
 }
 
@@ -1340,9 +1492,14 @@ bool radarDisplayStreamFrame(FrameSink sink, void* ctx) {
   }
   const size_t pixels = static_cast<size_t>(kW) * kBandH;
   for (int band = 0; band < radar::kBandCount; ++band) {
-    renderBand(band);
+    const uint16_t* source = s_px;
+#ifdef RADAR_RETAINED
+    if (retained.active()) source = retained.band(band);
+    else
+#endif
+      renderBand(band);
     for (size_t i = 0; i < pixels; ++i) {
-      s_px[i] = swap16(s_px[i]);  // panel byte order -> little-endian for BMP
+      s_px[i] = swap16(source[i]);  // panel byte order -> little-endian for BMP
     }
     if (!sink(reinterpret_cast<const uint8_t*>(s_px), pixels * 2, ctx)) {
       return false;

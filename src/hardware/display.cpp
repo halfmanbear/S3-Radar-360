@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "config.h"
+#include "ui/radar_display.h"
 #include "hardware/display_font.h"
 #include "services/device_settings.h"
 
@@ -59,6 +60,7 @@ void displayInit() {
 }
 
 void displayApplySettings() {
+  ui::invalidateDisplay();
   tft.setRotation((services::device::rotation() + config::kDisplayMountQuarterTurns) & 3);
   tft.applyColorMode(services::device::invertColors(), config::kDisplayRgbOrder);
   // The radar is dimmed in software (see radar_display.cpp) so the slider

@@ -96,10 +96,13 @@ bool feed(const std::string& json_path, bool military_only) {
 // --- stand-ins for the device identity (normally derived from the chip's MAC)
 namespace services::device {
 const char* aircraftOverrides(bool) { return ""; }
-uint8_t brightness() { return 255; }
+uint8_t brightness() {
+  const char* value = std::getenv("C3_BRIGHTNESS");
+  return value ? std::atoi(value) : 255;
+}
 bool showWeather() { return std::getenv("C3_WEATHER") != nullptr; }
 bool showSweep() { return std::getenv("C3_SWEEP") != nullptr; }
-bool showClock() { return true; }
+bool showClock() { return !std::getenv("C3_HIDE_CLOCK"); }
 const char* name() { return "plane-radar-a1b2"; }
 const char* hostname() { return "plane-radar-a1b2"; }
 const char* hostUrl() { return "plane-radar-a1b2.local"; }
@@ -226,6 +229,17 @@ int main(int argc, char** argv) {
   }
   ui::radarDisplayDraw();
   savePanel(out_dir + "/radar.bmp");
+  if (std::getenv("C3_CHECK_STATIC")) {
+    ui::radarDisplayDraw();
+    if (ui::displayStats().retained && ui::displayStats().pixels != 0) return 3;
+    ui::radarDisplayHidden();
+    if (ui::radarDisplayStreamFrame(nullptr, nullptr)) return 4;
+    ui::radarDisplayDraw();
+    if (ui::displayStats().pixels != 360 * 360) return 5;
+  }
+#ifdef RADAR_RETAINED
+  if (ui::displayStats().retained == bool(std::getenv("C3_FAIL_DMA"))) return 6;
+#endif
 
   if (services::weather::available()) {
     ui::radarDisplaySetWeatherPage(true);

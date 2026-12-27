@@ -3,6 +3,9 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <esp_system.h>
+#include <esp_freertos_hooks.h>
+#include <esp_heap_caps.h>
+#include <atomic>
 #include <WiFi.h>
 
 #include <cmath>
@@ -28,6 +31,33 @@
 namespace services::web {
 
 namespace {
+
+// Sample the interrupted task once per scheduler tick on each core.
+struct IdleSamples {
+  TaskHandle_t idle = nullptr;
+  std::atomic<uint32_t> ticks{0}, idle_ticks{0};
+  float percent = -1;
+};
+IdleSamples samples[portNUM_PROCESSORS];
+
+void IRAM_ATTR sampleIdle() {
+  auto& core = samples[xPortGetCoreID()];
+  if (xTaskGetCurrentTaskHandle() == core.idle)
+    core.idle_ticks.fetch_add(1, std::memory_order_relaxed);
+  core.ticks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void reportIdle(JsonObject h) {
+  JsonArray idle = h["idle_pct"].to<JsonArray>();
+  for (auto& core : samples) {
+    if (core.ticks.load() >= configTICK_RATE_HZ) {
+      const auto ticks = core.ticks.exchange(0);
+      core.percent = std::min(100.0f, core.idle_ticks.exchange(0) * 100.0f / ticks);
+    }
+    if (core.percent < 0) idle.add(nullptr);
+    else idle.add(core.percent);
+  }
+}
 
 WebServer* s_server = nullptr;
 bool s_restart_needed = false;
@@ -175,6 +205,23 @@ void handleState() {
   h["psram"] = ESP.getPsramSize();
   h["psram_free"] = ESP.getFreePsram();
   h["frame_ms"] = ui::radarDisplayFrameMs();
+  const auto& perf = ui::displayStats();
+  h["render_mode"] = perf.retained ? "retained DMA" : "full strips";
+#ifdef RADAR_RETAINED
+  h["fallback"] = !perf.retained;
+#else
+  h["fallback"] = false;
+#endif
+  h["actions"] = perf.actions;
+  h["action_us"] = perf.action_us;
+  h["fps"] = perf.fps;
+  h["refresh_hz"] = perf.refresh_hz;
+  h["prepare_us"] = perf.prepare_us;
+  h["render_us"] = perf.render_us;
+  h["transfer_us"] = perf.transfer_us;
+  h["updated_pct"] = perf.pixels * 100.0f / (config::kDisplayWidth * config::kDisplayHeight);
+  h["internal_free"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  reportIdle(h);
   h["rssi"] = WiFi.RSSI();
   h["source"] = feed.source;
   h["fetch_ms"] = feed.last_fetch_ms;
@@ -392,9 +439,8 @@ bool sendRows(const uint8_t* rows, size_t bytes, void* ctx) {
 }
 
 /**
- * The frame on the panel as a 16-bit (RGB565, top-down) BMP. The frame is
- * re-rendered strip by strip straight into the socket, so mirroring the
- * display costs no extra RAM.
+ * The frame on the panel as a 16-bit (RGB565, top-down) BMP. The retained path
+ * reads undimmed pixels directly. Full strips are re-rendered otherwise.
  */
 void handleScreen() {
   if (!ui::radarDisplayStreamFrame(nullptr, nullptr)) {
@@ -573,6 +619,14 @@ void handleMapDelete() {
 }  // namespace
 
 void registerRoutes(WebServer& server) {
+  static bool registered = false;
+  if (!registered) {
+    for (int i = 0; i < portNUM_PROCESSORS; ++i) {
+      samples[i].idle = xTaskGetIdleTaskHandleForCPU(i);
+      esp_register_freertos_tick_hook_for_cpu(sampleIdle, i);
+    }
+    registered = true;
+  }
   s_server = &server;
   server.on("/", HTTP_GET, handlePage);
   server.on("/radar", HTTP_GET, handlePage);
