@@ -12,14 +12,14 @@ The [preview tools](#readme-images) render the firmware and web page using fixed
 
 ## Firmware downloads
 
-[**v0.15.18**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.18) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
+[**v0.15.20**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.20) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
 
 | What's on the radar now? | Download | How to install |
 |---|---|---|
-| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
-| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/s3-radar-360-v0.15.18-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
+| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.20/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
+| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.20/s3-radar-360-v0.15.20-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
 
-Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/s3-radar-360-v0.15.18.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
+Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.20/s3-radar-360-v0.15.20.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
 
 > The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
 
@@ -141,7 +141,7 @@ esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16
 
 ```bash
 esptool.py --chip esp32s3 --port PORT --baud 921600 erase_flash
-esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.18-rd03-full.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.20-rd03-full.bin
 ```
 
 If you built the firmware yourself, substitute `.pio/build/rd03/firmware-merged.bin` for the downloaded filename.
@@ -310,7 +310,7 @@ Military status comes from the feed's aircraft database.
 
 #### Emergency services
 
-The stable v0.15.18 release recognises UK police and air ambulance callsigns and supports manual lists. The **v0.15.19 source build** adds international identification and separate switches for police (P) and medical (+) symbols. Both default to on. Switching one off leaves the aircraft visible. The symbols identify an aircraft or operator associated with a service. They do not establish whether a flight is responding to an emergency.
+v0.15.20 includes international identification and separate switches for police (P) and medical (+) symbols. Both default to on. Switching one off leaves the aircraft visible. The symbols identify an aircraft or operator associated with a service. They do not establish whether a flight is responding to an emergency.
 
 - **Custom aircraft identification** takes priority. Enter six-digit ICAO hex addresses or exact registrations separated by commas or spaces. Existing lists carry over. A match in both lists suppresses the symbol.
 - **Callsigns** follow the [UK CAA rules](https://www.caa.co.uk/publication/download/20508) for `UKP` and `HLE`. The radar also checks 39 selected [FAA operator designators](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_2.html), including Germany's `CHX`, Switzerland's `RGA` and Australia's `FPL`. These require digits after the code and allow one final letter.

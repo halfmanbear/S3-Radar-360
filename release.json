@@ -1,8 +1,8 @@
 {
-  "version": "0.15.19",
+  "version": "0.15.20",
   "highlights": [
-    "More police callsigns",
-    "More medical callsigns",
+    "Police and medical IDs",
+    "Steady update countdown",
     "Canadian fleet lookup",
     "Role symbol switches"
   ]
