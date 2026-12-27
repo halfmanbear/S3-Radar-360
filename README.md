@@ -155,10 +155,10 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 | On screen | Meaning |
 |---|---|
 | Centre dot | Your location |
-| Rings | Distance; the label on the right is the distance of the third ring |
+| Rings | Distance; the label on the right is the distance of the third ring. Ranges are 5, 10, 15, 25, 50, 100 and 200 km. The downloaded map is hidden beyond 25 km, and runways beyond 50 km. |
 | Aircraft shape | The type of aircraft, pointing where the nose points: airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter. Without type data, the shape comes from the feed's size category. |
 | Gold aircraft with a gold ring, and a card | The aircraft on the aircraft card (see [The button](#the-button)) |
-| Aircraft colour | Altitude: orange (low) → yellow → green → cyan → blue → purple (high). The web page shows the full scale. |
+| Aircraft colour | Altitude: orange (low) → yellow → green → cyan → blue → purple (high). The web page shows the full scale. Bright orange in every theme: on the ground, when **Aircraft on the ground** is on. |
 | Gold diamond | Military aircraft flagged by the feed |
 | Blue `P` | Police aircraft |
 | Teal `+` | Medical aircraft |
@@ -166,7 +166,7 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 | White ring around one aircraft | Adaptive labels: in busy skies most aircraft show only a callsign, and one ringed aircraft shows its full tag. If that tag doesn't fit beside it, its details appear in a pill near the top. The choice moves on every five seconds. |
 | Line ahead of an aircraft | Direction of travel; longer means faster |
 | Dots behind an aircraft | Where it has just been |
-| Tag | Callsign, aircraft type, and altitude in feet with ▲ climbing or ▼ descending |
+| Tag | Callsign, aircraft type, and altitude (feet, flight level or metres) with ▲ climbing or ▼ descending |
 | Dots on the rim | Aircraft beyond the outer ring, shown at the correct bearing |
 | Teal lines and four-letter codes | Runways and codes of airports |
 | Thin blue, amber and dashed purple lines, grey names | The map: water, roads, borders and towns |
@@ -177,7 +177,7 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 | `MIL ONLY` badge | The military-only filter is on |
 | `NO DATA` badge | No aircraft data received for 30 seconds |
 
-Aircraft on the ground are hidden. Colours in this table are those of the default theme.
+Aircraft on the ground are hidden unless **Aircraft on the ground** is on; airport service vehicles and towers are never shown. Colours in this table are those of the default theme.
 
 ### The button
 
@@ -187,7 +187,7 @@ The RD03 has a single function button. It is separate from IO0, so pressing it n
 |---|---|
 | Short press | Open the aircraft card on the nearest aircraft; each further press moves it to the next aircraft out. The card closes after 15 seconds without a press. On the weather page, it shows or hides the weather cards. The press takes effect 300 ms later, in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
 | Double-tap within 300 ms | Switch between the aircraft radar and weather playback |
-| Hold 1.5 seconds | Next range (5 → 10 → 15 → 25 km), and close the card. Keep holding to step on once a second; let go at the range you want. |
+| Hold 1.5 seconds | Next range (5 → 10 → 15 → 25 → 50 → 100 → 200 km), and close the card. Keep holding to step on once a second; let go at the range you want. |
 | Hold 20 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
 
 The card shows the callsign and registration, the full type name, altitude with a climb or descent arrow, heading, ground speed, squawk, and the route when [adsbdb](https://www.adsbdb.com/) knows it, with each airport's code, city and country flag. Routes are looked up only for the aircraft on the card.
@@ -201,7 +201,7 @@ Once the radar is on your network, scan the QR code or open the address shown on
 | Section | What it does |
 |---|---|
 | Display | Live copy of the screen, refreshed about every 2 seconds, and the range buttons |
-| Aircraft | Military-only, runways, units, adaptive labels, police and medical aircraft lists, what to show for each aircraft, and the altitude colour key |
+| Aircraft | Military-only, ground aircraft, altitude limits, most aircraft shown, runways, distance, altitude and speed units, adaptive labels, police and medical aircraft lists, what to show for each aircraft, and the altitude colour key |
 | Map | Download or remove a map, and a switch for each layer |
 | Location | Where the radar is centred, and your saved locations |
 | Colours | Theme picker and the custom colour editor |
@@ -256,8 +256,13 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 | Switch | Effect |
 |---|---|
 | Military aircraft only | Hides everything not flagged military and shows a `MIL ONLY` badge, so an empty radar isn't mistaken for a fault |
-| Show airport runways | Every runway and airport code: large airports from the built-in database, and smaller airfields from a downloaded map when its **Airfields** layer is on |
-| Distances in miles | Range labels in miles instead of kilometres |
+| Aircraft on the ground | Shows taxiing and parked aircraft, in orange |
+| Lowest altitude, Highest altitude | Hide aircraft below or above a height. Aircraft of unknown altitude still show. |
+| Most aircraft shown | Keep only the nearest 5–64 aircraft |
+| Show airport runways | Every runway and airport code: large airports from the built-in database, and smaller airfields from a downloaded map when its **Airfields** layer is on. Up to the 50 km range. |
+| Distances in miles | Range labels in miles instead of kilometres; also °F and inches on the weather page |
+| Altitude | Feet, flight level (`FL350`) or metres, on tags and the card |
+| Speed | Knots, km/h or mph, on the card and for the weather page's wind and gusts |
 | Adaptive labels | Show full labels in light traffic. At five visible aircraft or when full labels collide, keep callsigns and rotate one detailed label every five seconds. Full labels return after three or fewer aircraft fit for two seconds. |
 | Callsign, Aircraft type, Altitude | Fields available for the aircraft tags |
 | Speed line | The line ahead of each aircraft |
@@ -280,7 +285,7 @@ Under **Screen**:
 
 Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone, and says `Latest` on the newest frame or how many minutes older the shown frame is (`-40 min`). Double-tap again to return to the aircraft. To switch by themselves, set **Radar page, then weather** and **Weather page, then radar** under Screen: each is how long to stay on that page (or **Stay**), so the radar can cycle both ways or just return from the weather after a while. Switching waits 2 minutes after any button use, and while an aircraft card is open. Both views share the range, so holding the button changes it on either.
 
-On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F and speeds in mph when **miles** is chosen, otherwise °C and km/h.
+On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F when **miles** is chosen, otherwise °C; wind and gusts use the **Speed** setting.
 
 Rain radar by [RainViewer](https://www.rainviewer.com/). Conditions and forecast by [Open-Meteo](https://open-meteo.com/).
 
@@ -441,7 +446,7 @@ curl -o snapshot.json "https://opendata.adsb.fi/api/v3/lat/40.64/lon/-73.78/dist
 mkdir -p out && tools/host_preview/host_preview data out 40.64 -73.78 3 0 snapshot.json
 ```
 
-The arguments are: font folder, output folder, latitude, longitude, range index (0–3), military-only (0 or 1), then one or more snapshots. Optional environment variables (they keep the `C3_` prefix from C3-Radar):
+The arguments are: font folder, output folder, latitude, longitude, range index (0–6), military-only (0 or 1), then one or more snapshots. Optional environment variables (they keep the `C3_` prefix from C3-Radar):
 
 | Variable | Effect |
 |---|---|
@@ -455,6 +460,7 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 | `C3_WEATHER_TILES` | Folder of RainViewer tiles saved as raw 256×256 RGBA files named `<zoom>_<x>_<y>.rgba`; without it the rain is a synthetic shower. The preview prints `need tile z/x/y` for any that are missing. |
 | `C3_WEATHER_TIME` | Unix time of that rain frame, for the `Rain HH:MM` label |
 | `C3_FORECAST` | A saved Open-Meteo `/v1/forecast` answer, for the weather cards |
+| `C3_UNITS`, `C3_FILTER` | Units as `<altitude>,<speed>` (as `alt_unit`, `speed_unit`); filters as `<min ft>,<max ft>,<most aircraft>,<ground 0/1>` |
 | `C3_CARD`, `C3_ROUTE` | Press the button this many times before drawing; and a route for every card, such as `GB LHR London\|US JFK New York` |
 
 ### Web API
@@ -479,8 +485,11 @@ Fields accepted by `/api/settings`:
 |---|---|
 | `pos` | `latitude,longitude` (separate `lat` and `lon` also work) |
 | `place_add`, `place_go`, `place_del` | Save the current centre under a name; jump to saved location N; remove saved location N |
-| `range` | Range preset, 0–3 |
-| `mil`, `miles`, `runways` | 0 or 1 |
+| `range` | Range preset, 0–6 (5 to 200 km; 0–3 on the C3) |
+| `mil`, `miles`, `runways`, `ground` | 0 or 1 |
+| `min_alt`, `max_alt` | Altitude limits in feet, 0 = none (up to 60000) |
+| `max_ac` | Most aircraft shown, 1–64 |
+| `alt_unit`, `speed_unit` | 0 feet, 1 flight level, 2 metres; 0 knots, 1 km/h, 2 mph |
 | `adaptive` | Adaptive labels, 0 or 1 |
 | `police_ids`, `medical_ids` | Lists of exact ICAO addresses or registrations |
 | `ac_show` | Bit mask: 1 callsign, 2 type, 4 altitude, 8 speed line, 16 trail |
@@ -495,7 +504,7 @@ Fields accepted by `/api/settings`:
 
 ## SuperMini boards
 
-The firmware still builds for the hand-wired boards from C3-Radar: `supermini` (ESP32-C3 Super Mini) and `s3supermini` (ESP32-S3 SuperMini), each with a 2.1" GC9B72 360×360 SPI panel. This fork does not test them on hardware; see [C3-Radar](https://github.com/ShadowStacker/C3-Radar) for their full guide and releases. They use the board's **BOOT** button. The C3 has no PSRAM, so it has no weather page and a single tap changes range at once.
+The firmware still builds for the hand-wired boards from C3-Radar: `supermini` (ESP32-C3 Super Mini) and `s3supermini` (ESP32-S3 SuperMini), each with a 2.1" GC9B72 360×360 SPI panel. This fork does not test them on hardware; see [C3-Radar](https://github.com/ShadowStacker/C3-Radar) for their full guide and releases. They use the board's **BOOT** button. The C3 has no PSRAM, so it has no weather page, stops at the 25 km range, and a single tap changes range at once.
 
 | Display pin | ESP32-C3 Super Mini | ESP32-S3 SuperMini |
 |---|---|---|

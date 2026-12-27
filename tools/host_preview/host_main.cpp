@@ -74,6 +74,8 @@ bool streamSink(const uint8_t* rows, size_t bytes, void* ctx) {
 }
 
 bool feed(const std::string& json_path, bool military_only) {
+  services::adsb::Filter keep = ui::radar::aircraftFilter();
+  keep.military_only = military_only;
   const std::string body = slurp(json_path);
   JsonDocument filter;
   services::adsb::buildFilter(filter);
@@ -84,7 +86,7 @@ bool feed(const std::string& json_path, bool military_only) {
   }
   static services::adsb::Aircraft parsed[services::adsb::kMaxAircraft];
   const size_t n = services::adsb::parseAircraft(
-      doc["ac"].as<JsonArray>(), parsed, services::adsb::kMaxAircraft, military_only,
+      doc["ac"].as<JsonArray>(), parsed, ui::radar::maxAircraft(), keep,
       services::location::lat(), services::location::lon());
   services::adsb::publish(parsed, n);
   std::printf("%s: %u aircraft%s\n", json_path.c_str(), static_cast<unsigned>(n),
@@ -231,6 +233,22 @@ int main(int argc, char** argv) {
   }
   if (const char* layers = std::getenv("C3_MAP_LAYERS")) {
     ui::radar::setMapLayers(static_cast<uint8_t>(std::atoi(layers)));
+  }
+  // C3_UNITS=<altitude 0 ft / 1 FL / 2 m>,<speed 0 kt / 1 km/h / 2 mph>
+  if (const char* u = std::getenv("C3_UNITS")) {
+    int alt = 0, speed = 0;
+    std::sscanf(u, "%d,%d", &alt, &speed);
+    ui::radar::setAltUnit(alt);
+    ui::radar::setSpeedUnit(speed);
+  }
+  // C3_FILTER=<min ft>,<max ft>,<max aircraft>,<ground 0/1>
+  if (const char* f = std::getenv("C3_FILTER")) {
+    int lo = 0, hi = 0, count = services::adsb::kMaxAircraft, ground = 0;
+    std::sscanf(f, "%d,%d,%d,%d", &lo, &hi, &count, &ground);
+    ui::radar::setMinAltFt(lo);
+    ui::radar::setMaxAltFt(hi);
+    ui::radar::setMaxAircraft(count);
+    ui::radar::setShowGround(ground != 0);
   }
   services::adsb::init();
   ui::radarDisplayInit();

@@ -108,6 +108,12 @@ void handleState() {
   doc["miles"] = ui::radar::useMiles();
   doc["runways"] = ui::radar::showRunways();
   doc["mil"] = ui::radar::militaryOnly();
+  doc["ground"] = ui::radar::showGround();
+  doc["min_alt"] = ui::radar::minAltFt();
+  doc["max_alt"] = ui::radar::maxAltFt();
+  doc["max_ac"] = ui::radar::maxAircraft();
+  doc["alt_unit"] = static_cast<uint8_t>(ui::radar::altUnit());
+  doc["speed_unit"] = static_cast<uint8_t>(ui::radar::speedUnit());
   doc["adaptive"] = ui::radar::adaptiveLabels();
   doc["police_ids"] = device::aircraftOverrides(true);
   doc["medical_ids"] = device::aircraftOverrides(false);
@@ -327,6 +333,16 @@ void handleSettings() {
     ui::radar::setMilitaryOnly(argBool("mil"));
     refetch = true;
   }
+  if (srv.hasArg("ground") || srv.hasArg("min_alt") || srv.hasArg("max_alt") ||
+      srv.hasArg("max_ac")) {
+    if (srv.hasArg("ground")) ui::radar::setShowGround(argBool("ground"));
+    if (srv.hasArg("min_alt")) ui::radar::setMinAltFt(srv.arg("min_alt").toInt());
+    if (srv.hasArg("max_alt")) ui::radar::setMaxAltFt(srv.arg("max_alt").toInt());
+    if (srv.hasArg("max_ac")) ui::radar::setMaxAircraft(srv.arg("max_ac").toInt());
+    refetch = true;
+  }
+  if (srv.hasArg("alt_unit")) ui::radar::setAltUnit(srv.arg("alt_unit").toInt());
+  if (srv.hasArg("speed_unit")) ui::radar::setSpeedUnit(srv.arg("speed_unit").toInt());
   if (srv.hasArg("custom")) {
     // Comma-separated RRGGBB list, one per theme slot.
     uint32_t rgb[ui::theme::kSlotCount];

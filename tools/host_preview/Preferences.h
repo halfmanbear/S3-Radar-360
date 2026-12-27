@@ -14,6 +14,8 @@ class Preferences {
   uint16_t getUShort(const char*, uint16_t d = 0) { return d; }
   bool getBool(const char*, bool d = false) { return d; }
   double getDouble(const char*, double d = 0) { return d; }
+  int32_t getInt(const char*, int32_t d = 0) { return d; }
+  size_t putInt(const char*, int32_t) { return 4; }
   size_t putUChar(const char*, uint8_t) { return 1; }
   size_t putUShort(const char*, uint16_t) { return 2; }
   size_t putBool(const char*, bool) { return 1; }

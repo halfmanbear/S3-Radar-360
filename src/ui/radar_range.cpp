@@ -31,6 +31,36 @@ bool s_military_only = false;
 uint8_t s_map_layers = ui::map::kToggleDefault;
 bool s_adaptive = true;
 uint8_t s_aircraft_show = kAircraftShowAll;
+bool s_show_ground = false;
+int32_t s_min_alt_ft = 0;
+int32_t s_max_alt_ft = 0;
+uint8_t s_max_aircraft = services::adsb::kMaxAircraft;
+uint8_t s_alt_unit = 0;
+uint8_t s_speed_unit = 0;
+constexpr long kAltLimitMaxFt = 60000;
+
+const char* const kFilterKeys[] = {"showGnd", "minAlt", "maxAlt", "maxAc", "altUnit", "spdUnit"};
+
+void storeByte(const char* key, uint8_t value) {
+  if (!s_prefs.begin(kPrefsNamespace, false)) return;
+  s_prefs.putUChar(key, value);
+  s_prefs.end();
+}
+
+void storeInt(const char* key, int32_t value) {
+  if (!s_prefs.begin(kPrefsNamespace, false)) return;
+  s_prefs.putInt(key, value);
+  s_prefs.end();
+}
+
+int32_t clampAlt(long ft) {
+  return static_cast<int32_t>(ft < 0 ? 0 : ft > kAltLimitMaxFt ? kAltLimitMaxFt : ft);
+}
+
+uint8_t clampCount(long n) {
+  const long hi = static_cast<long>(services::adsb::kMaxAircraft);
+  return static_cast<uint8_t>(n < 1 ? 1 : n > hi ? hi : n);
+}
 
 void saveMilitaryOnly() {
   if (!s_prefs.begin(kPrefsNamespace, false)) {
@@ -93,6 +123,12 @@ void rangeInit() {
   s_adaptive = s_prefs.getBool("adaptive", true);
   s_aircraft_show =
       s_prefs.getUChar(kPrefsAircraftShowKey, kAircraftShowAll) & kAircraftShowAll;
+  s_show_ground = s_prefs.getUChar("showGnd", 0) != 0;
+  s_min_alt_ft = clampAlt(s_prefs.getInt("minAlt", 0));
+  s_max_alt_ft = clampAlt(s_prefs.getInt("maxAlt", 0));
+  s_max_aircraft = clampCount(s_prefs.getUChar("maxAc", services::adsb::kMaxAircraft));
+  s_alt_unit = s_prefs.getUChar("altUnit", 0) % units::kAltCount;
+  s_speed_unit = s_prefs.getUChar("spdUnit", 0) % units::kSpeedCount;
   s_prefs.end();
 }
 
@@ -130,6 +166,61 @@ bool showRunways() { return s_show_runways; }
 bool militaryOnly() { return s_military_only; }
 
 bool adaptiveLabels() { return s_adaptive; }
+
+bool showGround() { return s_show_ground; }
+
+void setShowGround(bool on) {
+  if (on == s_show_ground) return;
+  s_show_ground = on;
+  storeByte("showGnd", on);
+}
+
+int32_t minAltFt() { return s_min_alt_ft; }
+int32_t maxAltFt() { return s_max_alt_ft; }
+
+void setMinAltFt(long ft) {
+  if (clampAlt(ft) == s_min_alt_ft) return;
+  s_min_alt_ft = clampAlt(ft);
+  storeInt("minAlt", s_min_alt_ft);
+}
+
+void setMaxAltFt(long ft) {
+  if (clampAlt(ft) == s_max_alt_ft) return;
+  s_max_alt_ft = clampAlt(ft);
+  storeInt("maxAlt", s_max_alt_ft);
+}
+
+uint8_t maxAircraft() { return s_max_aircraft; }
+
+void setMaxAircraft(long count) {
+  if (clampCount(count) == s_max_aircraft) return;
+  s_max_aircraft = clampCount(count);
+  storeByte("maxAc", s_max_aircraft);
+}
+
+services::adsb::Filter aircraftFilter() {
+  services::adsb::Filter f;
+  f.military_only = s_military_only;
+  f.show_ground = s_show_ground;
+  f.min_alt_ft = s_min_alt_ft;
+  f.max_alt_ft = s_max_alt_ft;
+  return f;
+}
+
+units::Alt altUnit() { return static_cast<units::Alt>(s_alt_unit); }
+units::Speed speedUnit() { return static_cast<units::Speed>(s_speed_unit); }
+
+void setAltUnit(long unit) {
+  if (unit < 0 || unit >= units::kAltCount || unit == s_alt_unit) return;
+  s_alt_unit = static_cast<uint8_t>(unit);
+  storeByte("altUnit", s_alt_unit);
+}
+
+void setSpeedUnit(long unit) {
+  if (unit < 0 || unit >= units::kSpeedCount || unit == s_speed_unit) return;
+  s_speed_unit = static_cast<uint8_t>(unit);
+  storeByte("spdUnit", s_speed_unit);
+}
 
 void setAdaptiveLabels(bool on) {
   if (on == s_adaptive) return;
@@ -228,7 +319,14 @@ void unitsReset() {
   s_map_layers = ui::map::kToggleDefault;
   s_aircraft_show = kAircraftShowAll;
   s_adaptive = true;
+  s_show_ground = false;
+  s_min_alt_ft = 0;
+  s_max_alt_ft = 0;
+  s_max_aircraft = services::adsb::kMaxAircraft;
+  s_alt_unit = 0;
+  s_speed_unit = 0;
   if (s_prefs.begin(kPrefsNamespace, false)) {
+    for (const char* key : kFilterKeys) s_prefs.remove(key);
     s_prefs.remove(kPrefsAircraftShowKey);
     s_prefs.remove("adaptive");
     s_prefs.remove(kPrefsMapLayersKey);

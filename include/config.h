@@ -137,8 +137,6 @@ constexpr unsigned long kAdsbFetchIntervalMs = 5000;
 constexpr unsigned long kRadarRedrawIntervalMs = 250;
 /** Legacy scale unused — fetch uses radar::fetchRadiusKm() to screen edge. */
 constexpr float kAdsbFetchRadiusScale = 1.0f;
-/** false = hide aircraft with alt_baro "ground"; true = show them too. */
-constexpr bool kAdsbShowGroundAircraft = false;
 /** Show a "NO DATA" badge when the last good ADS-B fetch is older than this. */
 constexpr unsigned long kAdsbStaleMs = 30000;
 

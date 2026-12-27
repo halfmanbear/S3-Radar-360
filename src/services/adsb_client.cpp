@@ -8,6 +8,9 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
+#if defined(BOARD_HAS_PSRAM)
+#include <esp_heap_caps.h>
+#endif
 #include "services/radar_location.h"
 #include "ui/radar_range.h"
 
@@ -54,7 +57,31 @@ std::atomic<uint32_t> s_ok_count{0};
 std::atomic<uint32_t> s_fail_count{0};
 std::atomic<int> s_last_status{0};
 constexpr int kConnectTimeoutMs = 5000;  // TLS handshake needs room
+#if PLANE_RADAR_WIDE_RANGES
+// A 200 km reply in a busy sky is about 150 KB.
+constexpr unsigned long kRequestTimeoutMs = 10000;
+#else
 constexpr unsigned long kRequestTimeoutMs = 6000;
+#endif
+
+#if defined(BOARD_HAS_PSRAM)
+/**
+ * The parsed reply (some 60 KB for 250 aircraft at the widest range) lives in
+ * PSRAM so it never squeezes the internal heap the display and TLS need.
+ */
+struct PsramAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t size) override {
+    void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p != nullptr ? p : malloc(size);
+  }
+  void deallocate(void* p) override { heap_caps_free(p); }
+  void* reallocate(void* p, size_t size) override {
+    void* q = heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return q != nullptr ? q : realloc(p, size);
+  }
+};
+PsramAllocator s_json_allocator;
+#endif
 
 constexpr unsigned long kMinFetchSpacingMs = 1100;
 
@@ -64,7 +91,8 @@ struct Query {
   double lat;
   double lon;
   float radius;
-  bool military;
+  Filter filter;
+  uint8_t max_aircraft;
   uint32_t revision;
 };
 Query s_query{};
@@ -164,9 +192,11 @@ void syncFetchSettings() {
   if (s_query_mutex == nullptr) return;
   xSemaphoreTake(s_query_mutex, portMAX_DELAY);
   const Query next{location::lat(), location::lon(), ui::radar::fetchRadiusKm(),
-                   ui::radar::militaryOnly(), s_query.revision + 1};
+                   ui::radar::aircraftFilter(), ui::radar::maxAircraft(),
+                   s_query.revision + 1};
   const bool moved = next.lat != s_query.lat || next.lon != s_query.lon;
-  if (moved || next.radius != s_query.radius || next.military != s_query.military) {
+  if (moved || next.radius != s_query.radius || next.filter != s_query.filter ||
+      next.max_aircraft != s_query.max_aircraft) {
     if (moved) invalidateSnapshot();
     s_query = next;
     if (s_fetch_task != nullptr) xTaskNotifyGive(s_fetch_task);
@@ -281,7 +311,11 @@ bool fetchFrom(const Source& src, const Query& query) {
 
   PollingSocketSource source(http, *stream, millis());
   BodyReader body(source, framing, http.getSize());
+#if defined(BOARD_HAS_PSRAM)
+  JsonDocument doc(&s_json_allocator);
+#else
   JsonDocument doc;
+#endif
   const DeserializationError err =
       deserializeJson(doc, body, DeserializationOption::Filter(filter));
   // Read off the terminating chunk the parser stopped short of, so the socket
@@ -309,8 +343,8 @@ bool fetchFrom(const Source& src, const Query& query) {
     Serial.println("adsb: missing aircraft array");
     return false;
   }
-  const size_t n = parseAircraft(aircraft, parsed, kMaxAircraft,
-                                 query.military, query.lat, query.lon);
+  const size_t n = parseAircraft(aircraft, parsed, query.max_aircraft,
+                                 query.filter, query.lat, query.lon);
   xSemaphoreTake(s_query_mutex, portMAX_DELAY);
   if (query.revision == s_query.revision) publish(parsed, n);
   xSemaphoreGive(s_query_mutex);

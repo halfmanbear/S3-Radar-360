@@ -103,6 +103,14 @@ bool isOnGround(const JsonObject& plane) {
   return strcmp(plane["alt_baro"].as<const char*>(), "ground") == 0;
 }
 
+/** Airport service vehicles and fixed obstacles (towers), not aircraft. */
+bool isSurfaceObject(const JsonObject& plane) {
+  const char* category = plane["category"] | "";
+  if (category[0] == 'C') return true;  // C1 emergency vehicle .. C3 obstacle
+  const char* type = plane["t"] | "";
+  return !strcmp(type, "GND") || !strcmp(type, "SERV") || !strcmp(type, "TWR");
+}
+
 void copyJsonStringTrimmed(const JsonObject& obj, const char* key, char* out,
                            size_t out_len) {
   out[0] = '\0';
@@ -329,7 +337,7 @@ void buildFilter(JsonDocument& filter) {
 }
 
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
-                     bool military_only, double center_lat, double center_lon) {
+                     const Filter& filter, double center_lat, double center_lon) {
   if (max_out == 0) return 0;
   const double lon_scale = std::cos(center_lat * 0.0174532925199433);
   const auto distance = [=](float lat, float lon) {
@@ -349,23 +357,21 @@ size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
     if (!plane["lat"].is<float>() || !plane["lon"].is<float>()) {
       continue;
     }
-    if (isOnGround(plane) && !config::kAdsbShowGroundAircraft) {
-      continue;
-    }
+    if (isSurfaceObject(plane)) continue;
     // dbFlags bit 0 = military (readsb / tar1090 aircraft database).
     const bool military = (plane["dbFlags"].as<unsigned>() & 1u) != 0;
     // Emergencies are always shown, whatever the filter.
     const uint8_t emergency = pickEmergency(plane);
-    if (military_only && !military && emergency == 0) {
+    Aircraft candidate{};
+    fillAltitude(&candidate, plane);
+    if (!filter.passes(military, emergency, candidate.alt_ft)) {
       continue;
     }
-    Aircraft candidate{};
     candidate.military = military;
     candidate.emergency = emergency;
     candidate.hex = parseHex(plane, candidate.non_icao);
     candidate.shape = pickShape(plane);
     candidate.trail_count = 0;
-    fillAltitude(&candidate, plane);
 
     candidate.lat = plane["lat"].as<float>();
     candidate.lon = plane["lon"].as<float>();

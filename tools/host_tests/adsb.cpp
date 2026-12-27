@@ -7,6 +7,7 @@
 #include "services/adsb_response.h"
 #include "services/adsb_store.h"
 #include "services/http_body_framing.h"
+#include "ui/units.h"
 
 using namespace services::adsb;
 using services::http::BodyFramer;
@@ -64,7 +65,7 @@ int main() {
     {"lat":58.1,"lon":0,"hex":"dddddd","squawk":"7700"}
   ]})"));
   Aircraft planes[2]{};
-  assert(parseAircraft(doc["ac"].as<JsonArray>(), planes, 2, false, 51, 0) == 2);
+  assert(parseAircraft(doc["ac"].as<JsonArray>(), planes, 2, Filter{}, 51, 0) == 2);
   assert((planes[0].hex == 0xcccccc || planes[1].hex == 0xcccccc));
   publish(planes, 2);
   Alert alert;
@@ -90,10 +91,65 @@ int main() {
     {"lat":51,"lon":0.011,"hex":"00000b","category":"A1"}
   ]})"));
   Aircraft typed[11]{};
-  assert(parseAircraft(doc["ac"].as<JsonArray>(), typed, 11, false, 51, 0) == 11);
+  assert(parseAircraft(doc["ac"].as<JsonArray>(), typed, 11, Filter{}, 51, 0) == 11);
   const uint8_t want[] = {icons::kShapeFour, icons::kShapeFighter, icons::kShapeTransport,
                           icons::kShapeHeli, icons::kShapeBizjet, icons::kShapeTurboprop,
                           icons::kShapeWide, icons::kShapeJet, icons::kShapeGlider,
                           icons::kShapeHeli, icons::kShapeLight};
   for (const Aircraft& a : typed) assert(a.shape == want[a.hex - 1]);
+
+  // Filters: ground and altitude limits; emergencies and unknown altitudes pass.
+  assert(!deserializeJson(doc, R"({"ac":[
+    {"lat":51,"lon":0.001,"hex":"000001","alt_baro":"ground"},
+    {"lat":51,"lon":0.002,"hex":"000002","alt_baro":800},
+    {"lat":51,"lon":0.003,"hex":"000003","alt_baro":12000},
+    {"lat":51,"lon":0.004,"hex":"000004","alt_baro":38000},
+    {"lat":51,"lon":0.005,"hex":"000005"},
+    {"lat":51,"lon":0.006,"hex":"000006","alt_baro":500,"squawk":"7700"},
+    {"lat":51,"lon":0.0001,"hex":"000007","alt_baro":"ground","category":"C2","t":"SERV"},
+    {"lat":51,"lon":0.0002,"hex":"000008","t":"TWR"}
+  ]})"));
+  const auto count = [&](const Filter& f, size_t max_out) {
+    Aircraft out[8]{};
+    return parseAircraft(doc["ac"].as<JsonArray>(), out, max_out, f, 51, 0);
+  };
+  assert(count(Filter{}, 8) == 5);  // no ground aircraft by default
+  Filter ground;
+  ground.show_ground = true;
+  assert(count(ground, 8) == 6);
+  Filter band;
+  band.min_alt_ft = 1000;
+  band.max_alt_ft = 30000;
+  assert(count(band, 8) == 3);  // 12000, unknown, emergency
+  assert(count(Filter{}, 2) == 2);
+  Aircraft nearest[2]{};
+  parseAircraft(doc["ac"].as<JsonArray>(), nearest, 2, Filter{}, 51, 0);
+  // The emergency always makes the cut; the nearest other aircraft fills the rest.
+  assert((nearest[0].hex == 6) != (nearest[1].hex == 6));
+  assert(nearest[0].hex == 2 || nearest[1].hex == 2);
+
+  // Units.
+  namespace units = ui::units;
+  char text[16];
+  units::altitudeTag(3500, units::Alt::Feet, text, sizeof(text));
+  assert(!strcmp(text, "3500 ft"));
+  units::altitudeTag(3500, units::Alt::FlightLevel, text, sizeof(text));
+  assert(!strcmp(text, "FL035"));
+  units::altitudeTag(3500, units::Alt::Metres, text, sizeof(text));
+  assert(!strcmp(text, "1067 m"));
+  units::altitudeTag(kAltGround, units::Alt::Metres, text, sizeof(text));
+  assert(!strcmp(text, "GND"));
+  units::altitudeTag(kAltUnknown, units::Alt::Feet, text, sizeof(text));
+  assert(text[0] == '\0');
+  units::altitudeCard(36000, units::Alt::Feet, text, sizeof(text));
+  assert(!strcmp(text, "36,000 ft"));
+  units::altitudeCard(36000, units::Alt::Metres, text, sizeof(text));
+  assert(!strcmp(text, "10,973 m"));
+  units::altitudeCard(36000, units::Alt::FlightLevel, text, sizeof(text));
+  assert(!strcmp(text, "FL360"));
+  assert(units::speedFromKnots(100, units::Speed::Knots) == 100);
+  assert(units::speedFromKnots(100, units::Speed::Kmh) == 185);
+  assert(units::speedFromKnots(100, units::Speed::Mph) == 115);
+  assert(units::speedFromKmh(100, units::Speed::Mph) == 62);
+  assert(units::speedFromKmh(100, units::Speed::Kmh) == 100);
 }

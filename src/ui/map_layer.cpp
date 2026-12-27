@@ -216,7 +216,9 @@ void prepare(uint8_t toggles) {
   s_overflow = false;
   s_drawable = false;
   s_toggles = toggles;
-  if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm) {
+  // Zoomed out past the map's own reach, it would be a small patch in the middle.
+  if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm ||
+      radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm) {
     return;
   }
 

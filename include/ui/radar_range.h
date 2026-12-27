@@ -3,6 +3,16 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "services/adsb_client.h"
+#include "ui/units.h"
+
+/** Boards with PSRAM hold the larger feed replies the wide ranges bring. */
+#if defined(BOARD_HAS_PSRAM) || !defined(ARDUINO)
+#define PLANE_RADAR_WIDE_RANGES 1
+#else
+#define PLANE_RADAR_WIDE_RANGES 0
+#endif
+
 namespace ui::radar {
 
 /**
@@ -13,6 +23,8 @@ namespace ui::radar {
  *  10 km  — default; neighborhood spotting
  *  15 km  — wider local area
  *  25 km  — metro / regional picture
+ *  50, 100, 200 km — regional to national (PSRAM boards); the downloaded map
+ *                    (about 40 km across) is hidden at these
  *
  * Outer radius (for aircraft math) is ring-3 distance ÷ 0.75.
  */
@@ -29,7 +41,17 @@ constexpr RangePreset kRangePresets[] = {
     {10.0f, 10.0f * kRing3ToOuterKm},
     {15.0f, 15.0f * kRing3ToOuterKm},
     {25.0f, 25.0f * kRing3ToOuterKm},
+#if PLANE_RADAR_WIDE_RANGES
+    {50.0f, 50.0f * kRing3ToOuterKm},
+    {100.0f, 100.0f * kRing3ToOuterKm},
+    {200.0f, 200.0f * kRing3ToOuterKm},
+#endif
 };
+
+/** Beyond this outer radius the stored map no longer fills the screen. */
+constexpr float kMapMaxOuterKm = 40.0f;
+/** Beyond this outer radius runways are too small to draw. */
+constexpr float kRunwaysMaxOuterKm = 70.0f;
 
 constexpr size_t kRangePresetCount =
     sizeof(kRangePresets) / sizeof(kRangePresets[0]);
@@ -52,6 +74,23 @@ bool militaryOnly();
 void setUseMiles(bool on);
 void setShowRunways(bool on);
 void setMilitaryOnly(bool on);
+/** Ground aircraft (drawn orange); off by default. */
+bool showGround();
+void setShowGround(bool on);
+/** Altitude limits in feet, 0 = none. Saved clamped to 0..60000. */
+int32_t minAltFt();
+int32_t maxAltFt();
+void setMinAltFt(long ft);
+void setMaxAltFt(long ft);
+/** Most aircraft drawn (nearest first), 1..kMaxAircraft. */
+uint8_t maxAircraft();
+void setMaxAircraft(long count);
+/** Military-only, ground and altitude settings as one filter. */
+services::adsb::Filter aircraftFilter();
+units::Alt altUnit();
+units::Speed speedUnit();
+void setAltUnit(long unit);
+void setSpeedUnit(long unit);
 /** What is drawn for each aircraft (bit mask, stored in NVS). */
 enum AircraftShow : uint8_t {
   kShowCallsign = 1 << 0,

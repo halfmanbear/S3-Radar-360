@@ -96,7 +96,7 @@ void collect(Segment* segments, size_t* segment_count, Label* labels,
              size_t* label_count) {
   *segment_count = 0;
   *label_count = 0;
-  if (!radar::showRunways()) {
+  if (!radar::showRunways() || radar::rangeCurrent().outer_km > radar::kRunwaysMaxOuterKm) {
     return;
   }
 

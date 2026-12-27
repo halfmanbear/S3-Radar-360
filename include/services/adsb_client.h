@@ -61,6 +61,31 @@ const char* squawkText(uint8_t emergency);
 
 constexpr size_t kMaxAircraft = 64;
 
+/** Which aircraft are kept. Emergencies always pass. */
+struct Filter {
+  bool military_only = false;
+  bool show_ground = false;
+  /** Feet; 0 = no limit. Aircraft of unknown altitude always pass. */
+  int32_t min_alt_ft = 0;
+  int32_t max_alt_ft = 0;
+
+  bool operator==(const Filter& o) const {
+    return military_only == o.military_only && show_ground == o.show_ground &&
+           min_alt_ft == o.min_alt_ft && max_alt_ft == o.max_alt_ft;
+  }
+  bool operator!=(const Filter& o) const { return !(*this == o); }
+
+  bool passes(bool military, uint8_t emergency, int32_t alt_ft) const {
+    if (emergency != 0) return true;
+    if (military_only && !military) return false;
+    if (alt_ft == kAltGround) return show_ground;
+    if (alt_ft == kAltUnknown) return true;
+    if (min_alt_ft > 0 && alt_ft < min_alt_ft) return false;
+    if (max_alt_ft > 0 && alt_ft > max_alt_ft) return false;
+    return true;
+  }
+};
+
 /** An aircraft currently declaring an emergency. */
 struct Alert {
   char callsign[9];

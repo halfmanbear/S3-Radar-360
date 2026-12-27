@@ -27,6 +27,7 @@
 #include "ui/adaptive_labels.h"
 #include "ui/map_layer.h"
 #include "ui/radar_range.h"
+#include "ui/units.h"
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
 #include "ui/strip_canvas.h"
@@ -65,6 +66,8 @@ constexpr int kTagPadX = 3;
 constexpr int kTagPadY = 1;
 constexpr int kTagArrowW = 10;
 constexpr uint16_t kMilitaryGold = radar::rgb565(235, 177, 45);
+/** Aircraft on the ground (shown only when the filter allows them). */
+constexpr uint16_t kGroundOrange = radar::rgb565(255, 140, 30);
 /** Tags must stay inside this radius so the round glass does not clip them. */
 constexpr int kTagSafeRadius = kCx - 4;
 
@@ -290,10 +293,13 @@ uint16_t altitudeColor(int32_t alt_ft) {
   using Stop = theme::AltitudeStop;
   const Stop* const kStops = theme::kAltitudeStops;
   constexpr size_t kN = theme::kAltitudeStopCount;
+  if (alt_ft == services::adsb::kAltGround) {
+    return kGroundOrange;
+  }
   if (!pal().altitude_colors) {
     return pal().aircraft;
   }
-  if (alt_ft == services::adsb::kAltUnknown || alt_ft == services::adsb::kAltGround) {
+  if (alt_ft == services::adsb::kAltUnknown) {
     return pal().aircraft_unknown;
   }
   if (alt_ft <= kStops[0].alt_ft) {
@@ -655,17 +661,13 @@ void formatCard(const Aircraft& plane, const PlaneItem& item) {
 #else
   snprintf(c.type, sizeof(c.type), "%s", plane.type);
 #endif
-  if (plane.alt_ft == services::adsb::kAltGround) {
-    snprintf(c.alt, sizeof(c.alt), "Ground");
-  } else if (plane.alt_ft != services::adsb::kAltUnknown) {
-    const int ft = plane.alt_ft;
-    if (ft >= 1000) snprintf(c.alt, sizeof(c.alt), "%d,%03d ft", ft / 1000, ft % 1000);
-    else snprintf(c.alt, sizeof(c.alt), "%d ft", ft);
-  }
+  units::altitudeCard(plane.alt_ft, radar::altUnit(), c.alt, sizeof(c.alt));
   c.climb = item.climb;
   if (plane.gs_knots > 0.5f) {
     snprintf(c.hdg, sizeof(c.hdg), "HDG %03d", static_cast<int>(lroundf(plane.track_deg)) % 360);
-    snprintf(c.spd, sizeof(c.spd), "%d kt", static_cast<int>(lroundf(plane.gs_knots)));
+    const units::Speed speed = radar::speedUnit();
+    snprintf(c.spd, sizeof(c.spd), "%d %s", units::speedFromKnots(plane.gs_knots, speed),
+             units::speedName(speed));
   }
   if (plane.squawk[0]) snprintf(c.sq, sizeof(c.sq), "SQ %s", plane.squawk);
   services::route::Route route;
@@ -974,9 +976,9 @@ void drawNowBox(const services::forecast::Data& f) {
 void drawDetailBox(const services::forecast::Data& f) {
   const Rect& b = kDetailBox;
   drawBox(b);
-  const bool miles = radar::useMiles();
-  const float speed = miles ? 0.621371f : 1.0f;
-  const char* unit = miles ? "mph" : "km/h";
+  const units::Speed speed = radar::speedUnit();
+  const char* unit = units::speedName(speed);
+  const int wind = units::speedFromKmh(f.wind_kmh, speed);
   const int x = b.x + kBoxPad, right = b.x + b.w - kBoxPad;
   const int lh = fontHeight(kTagFont) - 1;
   int y = b.y + 3;
@@ -989,15 +991,14 @@ void drawDetailBox(const services::forecast::Data& f) {
   static const char* const kPoints[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
   if (f.wind_from_deg >= 0) {
     // Gusts carries the unit; there is no room for it here beside the arrow.
-    snprintf(value, sizeof(value), "%s %d", kPoints[((f.wind_from_deg + 22) % 360) / 45],
-             static_cast<int>(lroundf(f.wind_kmh * speed)));
+    snprintf(value, sizeof(value), "%s %d", kPoints[((f.wind_from_deg + 22) % 360) / 45], wind);
     const int vw = textWidth(value, kTagFont);
     if (rowsVisible(y, y + lh)) drawWindArrow(right - vw - 9, y + lh / 2, f.wind_from_deg, kValueWhite);
   } else {
-    snprintf(value, sizeof(value), "%d %s", static_cast<int>(lroundf(f.wind_kmh * speed)), unit);
+    snprintf(value, sizeof(value), "%d %s", wind, unit);
   }
   row("Wind", value);
-  snprintf(value, sizeof(value), "%d %s", static_cast<int>(lroundf(f.gust_kmh * speed)), unit);
+  snprintf(value, sizeof(value), "%d %s", units::speedFromKmh(f.gust_kmh, speed), unit);
   row("Gusts", value);
   if (f.cloud_pct >= 0) {
     snprintf(value, sizeof(value), "%d%%", f.cloud_pct);
@@ -1008,7 +1009,7 @@ void drawDetailBox(const services::forecast::Data& f) {
     row("Pressure", value);
   }
   if (f.visibility_m >= 0) {
-    if (miles) snprintf(value, sizeof(value), "%d mi", static_cast<int>(lroundf(f.visibility_m / 1609.34f)));
+    if (radar::useMiles()) snprintf(value, sizeof(value), "%d mi", static_cast<int>(lroundf(f.visibility_m / 1609.34f)));
     else if (f.visibility_m < 1000) snprintf(value, sizeof(value), "%d m", static_cast<int>(f.visibility_m));
     else snprintf(value, sizeof(value), "%d km", static_cast<int>(lroundf(f.visibility_m / 1000)));
     row("Visibility", value);
@@ -1343,6 +1344,11 @@ void buildFrame() {
   size_t n = s_weather_page ? 0 : services::adsb::snapshotAircraft(
       s_planes, services::adsb::kMaxAircraft, &base_ms);
   const bool military_only = radar::militaryOnly();
+  const services::adsb::Filter filter = radar::aircraftFilter();
+  const units::Alt alt_unit = radar::altUnit();
+  for (size_t i = 0; i < n; ++i) {
+    units::altitudeTag(s_planes[i].alt_ft, alt_unit, s_planes[i].alt, sizeof(s_planes[i].alt));
+  }
   const Projection proj = currentProjection();
   prepareExtras(proj, millis());
   const unsigned long frame_age = millis() - base_ms;
@@ -1361,8 +1367,8 @@ void buildFrame() {
   for (size_t i = 0; i < n; ++i) {
     const Aircraft& plane = s_planes[i];
     if (plane.pos_age_ms > config::kAdsbStaleMs - frame_age) continue;
-    if (military_only && !plane.military && plane.emergency == 0) {
-      continue;  // filter toggled since this list was fetched
+    if (!filter.passes(plane.military, plane.emergency, plane.alt_ft)) {
+      continue;  // filter changed since this list was fetched
     }
     any_emergency = any_emergency || plane.emergency != 0;
 

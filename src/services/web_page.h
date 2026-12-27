@@ -30,7 +30,7 @@ h1{font-size:20px;margin:0}
 .scope canvas{pointer-events:none;width:100%;height:100%;display:block;border-radius:50%}
 .scope .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
  padding:18%;color:var(--dim)}
-.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(58px,1fr));gap:6px}
 button,.btn{font:inherit;color:var(--ink);background:#1a2538;border:1px solid var(--line);border-radius:9px;
  padding:8px 10px;cursor:pointer;text-decoration:none;text-align:center}
 button:hover,.btn:hover{border-color:#3a4c6c}
@@ -77,10 +77,17 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <h2>Aircraft</h2>
  <div class="row"><div>Military aircraft only<small>Hide everything not flagged military</small></div>
   <label class="sw mil"><input type="checkbox" data-k="mil"><span></span></label></div>
- <div class="row"><div>Show airport runways<small>All runways and airport codes on the radar</small></div>
+ <div class="row"><div>Aircraft on the ground<small>Drawn orange</small></div>
+  <label class="sw"><input type="checkbox" data-k="ground"><span></span></label></div>
+ <div class="row"><label for="min_alt">Lowest altitude</label><select id="min_alt"><option value="0">Any</option><option value="1000">1,000 ft</option><option value="2000">2,000 ft</option><option value="5000">5,000 ft</option><option value="10000">10,000 ft</option><option value="20000">20,000 ft</option></select></div>
+ <div class="row"><label for="max_alt">Highest altitude</label><select id="max_alt"><option value="0">Any</option><option value="5000">5,000 ft</option><option value="10000">10,000 ft</option><option value="20000">20,000 ft</option><option value="30000">30,000 ft</option></select></div>
+ <div class="row"><div><label for="max_ac">Most aircraft shown</label><small>The nearest ones. Emergencies always show.</small></div><select id="max_ac"><option value="64">All (64)</option><option value="40">40</option><option value="30">30</option><option value="20">20</option><option value="10">10</option><option value="5">5</option></select></div>
+ <div class="row"><div>Show airport runways<small>All runways and airport codes on the radar, up to the 50 km range</small></div>
   <label class="sw"><input type="checkbox" data-k="runways"><span></span></label></div>
- <div class="row"><div>Distances in miles</div>
+ <div class="row"><div>Distances in miles<small>Also &deg;F and inches on the weather page</small></div>
   <label class="sw"><input type="checkbox" data-k="miles"><span></span></label></div>
+ <div class="row"><label for="alt_unit">Altitude</label><select id="alt_unit"><option value="0">Feet</option><option value="1">Flight level</option><option value="2">Metres</option></select></div>
+ <div class="row"><div><label for="speed_unit">Speed</label><small>Aircraft and weather wind</small></div><select id="speed_unit"><option value="0">Knots</option><option value="1">km/h</option><option value="2">mph</option></select></div>
  <div class="row"><div>Adaptive labels<small>In crowded traffic, show callsigns and rotate one full label. Press the radar button to open an aircraft card.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
  <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input type="text" id="police_ids" maxlength="192"></div>
  <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input type="text" id="medical_ids" maxlength="192"></div>
@@ -95,7 +102,8 @@ input[type=file]{max-width:100%;color:var(--dim)}
   <div id="altbar" style="height:14px;border-radius:7px;border:1px solid var(--line)"></div>
   <div id="altticks" style="position:relative;height:1.5em;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"></div>
   <div style="font-size:12px;color:var(--dim)"><span style="color:#ebb12d">◆</span> military &nbsp; <b style="color:#2d82ff">P</b> police &nbsp; <b style="color:#00af9b">+</b> medical
-   &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#a5afbe;vertical-align:-1px"></span> altitude unknown</div>
+   &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#a5afbe;vertical-align:-1px"></span> altitude unknown
+   &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff8c1e;vertical-align:-1px"></span> on the ground</div>
  </div>
  <div id="altoff" style="display:none;margin-top:10px;font-size:13px;color:var(--dim)">This theme draws all aircraft in one colour.</div>
 </div>
@@ -252,7 +260,7 @@ function fill(s){
   document.querySelectorAll('input[data-k]').forEach(c=>c.checked=!!s[c.dataset.k]);
   $('weatherrow').style.display=s.weatherCapable?'flex':'none';
   for(const r of document.querySelectorAll('.autorow'))r.style.display=s.weatherCapable?'flex':'none';
-  for(const k of['lat','lon','port','brightness','rotation','name','timezone','auto_flight_s','auto_weather_s'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
+  for(const k of['lat','lon','port','brightness','rotation','name','timezone','auto_flight_s','auto_weather_s','min_alt','max_alt','max_ac','alt_unit','speed_unit'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
 }
 async function load(){try{fill(await(await fetch('/api/state')).json())}catch(e){$('stat').textContent='device not responding'}}
 // Live view: pictures are drawn on a canvas, so the last one stays up while
@@ -324,6 +332,7 @@ document.querySelectorAll('input[data-k]').forEach(c=>c.onchange=()=>
 $('brightness').onchange=e=>post({brightness:e.target.value});
 $('timezone').onchange=e=>post({timezone:e.target.value});
 $('auto_flight_s').onchange=e=>post({auto_flight_s:e.target.value});
+for(const k of['min_alt','max_alt','max_ac','alt_unit','speed_unit'])$(k).onchange=e=>post({[k]:e.target.value}).then(()=>shot(300));
 $('auto_weather_s').onchange=e=>post({auto_weather_s:e.target.value});
 $('rotation').onchange=e=>post({rotation:e.target.value});
 // Boxes the user has typed in but not saved yet: the 5-second refresh must
