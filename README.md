@@ -1,10 +1,29 @@
 # S3-Radar-360
 
+[![Latest stable release](https://img.shields.io/github/v/release/halfmanbear/S3-Radar-360)](https://github.com/halfmanbear/S3-Radar-360/releases/latest) [![Total release downloads](https://img.shields.io/github/downloads/halfmanbear/S3-Radar-360/total)](#firmware-downloads)
+
 A live aircraft radar for the **[GeekMagic Radar 360 (RD03)](#install-the-firmware)**, the ready-made desk display with an ESP32-S3 and a 2.1" round 360×360 screen. It shows the planes around you, taken from free community ADS-B feeds, with the latest rain beneath them. No receiver or antenna needed — just Wi-Fi.
 
-![Simulated traffic, sweep and rain at 5 km near London Heathrow](docs/images/display-hero.png)
+<p align="center">
+  <img src="docs/images/display-hero.png" width="100%" alt="Three radar screens showing Heathrow air traffic with rain and sweep, flight BAW117 from London to New York, and current weather with a three-day forecast">
+</p>
 
 The [preview tools](#readme-images) render the firmware and web page using fixed example traffic, weather and device details. The local map uses a saved OpenStreetMap extract around London Heathrow. The wide views use the built-in Natural Earth data.
+
+## Firmware downloads
+
+[**v0.15.18**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.18) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
+
+| What's on the radar now? | Download | How to install |
+|---|---|---|
+| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
+| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/s3-radar-360-v0.15.18-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
+
+Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.18/s3-radar-360-v0.15.18.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
+
+> The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
+
+## About this fork
 
 S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork runs on the RD03 only, and adds:
 
@@ -13,13 +32,12 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 - Military, UK police and air ambulance symbols, and adaptive labels for busy skies.
 - An optional radar sweep and a clock.
 - QR codes to join the setup hotspot and to open the web page.
-- Daily GitHub release notifications. Every installation requires a physical tap.
+- Daily GitHub release notifications. Every web update requires a physical tap.
 - A faster display mode that redraws only the parts of the screen that change.
-
-> **RD03 beta** · [Build from source](#build-from-source) and check the [hardware test status](#status-of-the-rd03-build). The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
 
 ## Contents
 
+- [Firmware downloads](#firmware-downloads) · [Hardware test results](#status-of-the-rd03-build)
 - [Features](#features)
 - [What you need](#what-you-need) · [Install the firmware](#install-the-firmware) ([P1 header](#the-p1-header)) · [First-time setup](#first-time-setup)
 - [Reading the display](#reading-the-display) · [The button](#the-button)
@@ -61,16 +79,24 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 
 ## What you need
 
+Already running S3-Radar-360? Use a browser on the same network and follow [Updating the firmware](#updating-the-firmware). The serial tools below are for first installation or recovery.
+
 | Part | Notes |
 |---|---|
 | GeekMagic Radar 360 (RD03) | ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM), a 2.1" round GC9B72 360×360 screen and one function button. Tested with the stock **radar21en V0.4.41** firmware as the starting point. |
 | USB-C cable | Power |
 | 3.3 V USB-to-UART adapter and 4–5 jumper wires | Only for the first install, through the 6-pin **P1** header on the board. Later updates go through the web page. |
-| A computer with [PlatformIO](https://platformio.org/install/cli) and [esptool](https://docs.espressif.com/projects/esptool/) | To build and flash the firmware (the commands below use `python3 -m pip install "esptool>=4.5,<5"`) |
+| A computer with Python 3 and [esptool](https://docs.espressif.com/projects/esptool/) | Use esptool 4.x for the serial commands below. PlatformIO is only needed to [build from source](#build-from-source). |
 
 ## Install the firmware
 
-The first install goes over the serial header, once. The stock firmware's own web update only accepts GeekMagic images, so it can't install this one. The install replaces the stock firmware and changes the flash layout to two firmware slots plus map storage.
+For a first installation from stock, download the [full RD03 image and checksums](#firmware-downloads). The GeekMagic web updater accepts only GeekMagic images. The serial installation creates two firmware slots and map storage.
+
+Install esptool in a Python virtual environment and run the remaining commands in the same terminal from the folder containing the image. On Windows, use `py` if `python3` is unavailable.
+
+```bash
+python3 -m pip install "esptool>=4.5,<5"
+```
 
 ### The P1 header
 
@@ -109,15 +135,16 @@ esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16
 
 `PORT` is the adapter's serial port, such as `/dev/cu.usbserial-0001` on a Mac or `COM5` on Windows. The backup contains your Wi-Fi password and the stock firmware's API keys, so keep it private and never upload it.
 
-### 2. Build and flash
+### 2. Flash the full image
+
+**Only proceed after verifying your backup and the downloaded image checksum.** The erase command clears the entire flash. Enter download mode again before writing if the board restarts.
 
 ```bash
-pio run -e rd03 -t merge
 esptool.py --chip esp32s3 --port PORT --baud 921600 erase_flash
-esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 .pio/build/rd03/firmware-merged.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.18-rd03-full.bin
 ```
 
-Erasing first clears the stock settings and maps, which use a different layout. Re-enter download mode between commands if esptool can't connect.
+If you built the firmware yourself, substitute `.pio/build/rd03/firmware-merged.bin` for the downloaded filename.
 
 ### 3. Start it
 
@@ -324,10 +351,10 @@ Switch on **Daylight theme by day** to draw Daylight from sunrise to sunset at t
 
 ![Amber update badge and the physical confirmation countdown, with illustrative version numbers](docs/images/update.png)
 
-Once Wi-Fi connects, the radar checks the latest stable GitHub release. It repeats daily and retries failures after one minute, doubling the delay up to one hour. An amber **UPD** badge and a web banner indicate a newer RD03 package. Background checks only read release metadata.
+From v0.15.18 onward, once Wi-Fi connects, the radar checks the latest stable GitHub release. It repeats daily and retries failures after one minute, doubling the delay up to one hour. An amber **UPD** badge and a web banner indicate a newer RD03 package. Background checks only read release metadata.
 
-1. Open **Firmware update**. Choose **Install update** for the advertised release or select a trusted local `.pru` and choose **Upload update file**. **Check for updates** refreshes the listing manually.
-2. Review both versions and the highlights on the physical screen. Older packages may show **No release notes**. Tap the button within 30 seconds and leave the page open. Let the timer expire to cancel.
+1. Open **Firmware update**. Choose **Install update** for the advertised release or select the [downloaded RD03 package](#firmware-downloads) and choose **Upload update file**. **Check for updates** refreshes the listing manually.
+2. On older firmware such as v0.15.17, the screen asks for a tap. From v0.15.18 onward, review both versions and the highlights on the physical screen. Older packages may show **No release notes**. Tap the button within 30 seconds and leave the page open. Let the timer expire to cancel.
 3. Keep power connected through restart. The radar checks the selected GitHub asset or local file digest, board, version, size, app format and SHA-256 before selecting the new slot. The digest detects corruption but does not authenticate the author of a local file.
 
 The new app confirms boot once the display and LAN page or setup portal start. The rollback mechanism is intended to restore the previous app if verification fails. Keep a serial backup until you have tested recovery. Browser updates preserve Wi-Fi, locations, display settings and maps.
@@ -379,17 +406,15 @@ For more detail, read the [serial log](#serial-log).
 
 ### Status of the RD03 build
 
-The completed items below reflect earlier board testing. This revision has been tested on the host only. See the [measurement report and board checklist](docs/performance.md). A release tag makes a draft release with the RD03 files, which is published only after the build passes these checks on hardware:
+An RD03 running **v0.15.17** successfully installed **v0.15.18** over Wi-Fi. The first confirmation expired without an upload. A physical tap authorised the second attempt. After restart the radar reported v0.15.18, resumed aircraft updates and drew the display using retained DMA. The owner also checked the display on the device.
 
-- [x] Display alignment at web rotation 0°, function button, Wi-Fi, map upload and weather
-- [x] Browser update
-- [ ] Daily checks, tap timeout, package selection and wide-range playback on this revision
-- [ ] Cold boot, backlight and serial recovery
-- [ ] A complete browser update and rollback test
+Earlier hardware tests covered alignment at 0° web rotation, the function button, Wi-Fi, map upload and weather. The upgrade used the v0.15.17 confirmation screen. Testing the new daily notifications and confirmation screen requires a subsequent update.
+
+Cold-start and backlight checks, serial recovery, forced rollback, timed weather downloads and extended operation remain on the [hardware checklist](docs/performance.md#hardware-checks-still-required).
 
 ## Build from source
 
-You need [PlatformIO](https://platformio.org/install/cli). The RD03 target is `rd03`.
+For a custom build, install [PlatformIO](https://platformio.org/install/cli) and run the following from the repository root. For a standard installation, use the [published files](#firmware-downloads).
 
 ```bash
 pio run -e rd03 -t merge

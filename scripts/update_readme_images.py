@@ -132,8 +132,38 @@ def generate(tmp, groups):
 
     local = dict(C3_MAP=str(HEATHROW), C3_MAP_LAYERS="127", C3_RUNWAYS="1")
     hero = dict(C3_WEATHER="1",C3_SWEEP="1")
+    if "weather" in groups or "radar" in groups:
+        forecast = tmp/"forecast.fixture"
+        forecast.write_text(json.dumps(dict(
+            current=dict(temperature_2m=18.5, apparent_temperature=17.4, precipitation=.4,
+                         relative_humidity_2m=83, cloud_cover=75, wind_speed_10m=14,
+                         wind_direction_10m=235, wind_gusts_10m=26, pressure_msl=1014,
+                         visibility=14000, weather_code=61, is_day=1),
+            daily=dict(time=["2026-07-20","2026-07-21","2026-07-22"],weather_code=[61,2,0],
+                       temperature_2m_max=[20,22,24],temperature_2m_min=[11,13,12],
+                       precipitation_probability_max=[80,30,5]))))
     if "radar" in groups:
-        yield "display-hero", panel(**hero)
+        from PIL import ImageDraw
+        flight = tmp/"flight.fixture"
+        flight.write_text(json.dumps(dict(ac=[dict(
+            hex="400001", flight="BAW117", r="G-STBA", t="B77W", lat=51.52,
+            lon=-0.54, alt_baro=6400, baro_rate=1450, gs=240, track=290,
+            squawk="5241", seen_pos=0)])))
+        pages = [
+            panel(0, theme=1, **hero),
+            panel(1, theme=2, traffic=flight, C3_CARD="1", C3_MAP=str(HEATHROW), C3_MAP_LAYERS="11",
+                  C3_ROUTE="GB LHR London|US JFK New York"),
+            panel(0, name="weather", C3_WEATHER="1", C3_FORECAST=str(forecast)),
+        ]
+        # Match the round panel cutout on both light and dark GitHub pages.
+        mask = Image.new("L", (1440, 1440))
+        ImageDraw.Draw(mask).ellipse((0, 0, 1439, 1439), fill=255)
+        mask = mask.resize((360, 360), Image.Resampling.LANCZOS)
+        strip = Image.new("RGBA", (1128, 360))
+        for i, page in enumerate(pages):
+            page.putalpha(mask)
+            strip.paste(page, (i*384, 0))
+        yield "display-hero", strip
         yield "display-10km", panel(1, traffic=light, **local)
     if "setup" in groups:
         yield "status-screens", grid([panel(name="status_"+s) for s in
@@ -144,15 +174,6 @@ def generate(tmp, groups):
     if "themes" in groups:
         yield "themes", grid([panel(1,t) for t in range(5)],5)
     if "weather" in groups:
-        forecast = tmp/"forecast.fixture"
-        forecast.write_text(json.dumps(dict(
-            current=dict(temperature_2m=18.5, apparent_temperature=17.4, precipitation=.4,
-                         relative_humidity_2m=83, cloud_cover=75, wind_speed_10m=14,
-                         wind_direction_10m=235, wind_gusts_10m=26, pressure_msl=1014,
-                         visibility=14000, weather_code=61, is_day=1),
-            daily=dict(time=["2026-07-20","2026-07-21","2026-07-22"],weather_code=[61,2,0],
-                       temperature_2m_max=[20,22,24],temperature_2m_min=[11,13,12],
-                       precipitation_probability_max=[80,30,5]))))
         yield "display-weather", grid([panel(2,name=n,C3_WEATHER="1",C3_FORECAST=str(forecast))
                                       for n in ("radar","weather")],2)
     if "ota" in groups:
@@ -176,7 +197,7 @@ def main():
     chart = digest(common.encode() + HEATHROW.read_bytes())
 
     def signature(name):
-        return chart if name in ("display-map", "display-10km") else common
+        return chart if name in ("display-hero", "display-map", "display-10km") else common
 
     def current(name):
         path = OUT/(name+".png")
