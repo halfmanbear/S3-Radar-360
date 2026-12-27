@@ -214,9 +214,16 @@ int main(int argc, char** argv) {
     if (std::getenv("C3_TEST_COUNTDOWN")) {
       // A sentinel outside the timer catches accidental full-screen clears.
       tft.drawPixel(180, 180, 0xffff);
+      // A full-width sprite must stay clipped to the 96-pixel timer.
+      tft.drawPixel(131, 303, 0xffff);
+      tft.drawPixel(228, 303, 0xffff);
       statusScreenUpdateCountdown(10);
       statusScreenUpdateCountdown(9);
-      if (tft.readPixel(180, 180) != 0xffff) return 8;
+      if (tft.readPixel(180, 180) != 0xffff ||
+          tft.readPixel(131, 303) != 0xffff ||
+          tft.readPixel(228, 303) != 0xffff) return 8;
+      tft.drawPixel(131, 303, 0);
+      tft.drawPixel(228, 303, 0);
       savePanel(out_dir + "/tick.bmp");
       statusScreenUpdateConfirm(notice, 9);
       tft.drawPixel(180, 180, 0xffff);

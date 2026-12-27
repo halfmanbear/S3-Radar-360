@@ -30,7 +30,7 @@ constexpr float kSpinnerStepDeg = 6.0f;
 constexpr uint16_t kColorGreen = ui::radar::rgb565(95, 208, 190);
 constexpr uint16_t kAmber = ui::radar::rgb565(255, 190, 95);
 constexpr uint16_t kSetupBg = ui::radar::rgb565(12, 20, 27);
-constexpr uint16_t kColorDim = ui::radar::rgb565(150, 165, 185);
+constexpr uint16_t kColorDim = ui::radar::rgb565(185, 198, 214);
 
 struct SpinnerDot {
   int x = 0;
@@ -55,6 +55,40 @@ int lineHeight(UiFont font) {
   displayCanvas().setFont(uiFont(font));
   displayCanvas().setTextSize(1);
   return displayCanvas().fontHeight();
+}
+
+// Blend VLW glyph edges against a readable background, as the radar does.
+// Reuse one line in PSRAM even when the panel itself cannot be read back.
+void drawLine(const char* text, int y, UiFont font, uint16_t ink, uint16_t bg,
+              int width = config::kDisplayWidth) {
+  constexpr int kHeight = 32;
+  static LGFX_Sprite strip;
+  static const bool ready = [] {
+    strip.setPsram(true);
+    strip.setColorDepth(lgfx::color_depth_t::rgb565_2Byte);
+    if (!strip.createSprite(config::kDisplayWidth, kHeight)) return false;
+    strip.setTextWrap(false);
+    strip.setTextDatum(textdatum_t::middle_center);
+    return true;
+  }();
+  auto& canvas = displayCanvas();
+  const int height = lineHeight(font) + 4;
+  const int left = kCenterX - width / 2;
+  const int top = y - height / 2;
+  if (!ready || height > kHeight) {
+    canvas.fillRect(left, top, width, height, bg);
+    canvas.setTextDatum(textdatum_t::middle_center);
+    canvas.setTextColor(ink, bg);
+    canvas.drawString(text, kCenterX, y);
+    return;
+  }
+  strip.fillScreen(bg);
+  strip.setFont(uiFont(font));
+  strip.setTextColor(ink);
+  strip.drawString(text, kCenterX, kHeight / 2);
+  canvas.setClipRect(left, top, width, height);
+  strip.pushSprite(&canvas, 0, y - kHeight / 2);
+  canvas.clearClipRect();
 }
 
 /** Largest font, starting from `wanted`, in which `text` fits the round screen. */
@@ -87,8 +121,7 @@ void drawTextBlock(uint16_t bg, const TextLine* lines, size_t count) {
   int y = (config::kDisplayHeight - total_h) / 2;
   for (size_t i = 0; i < count; ++i) {
     const int h = lineHeight(lines[i].font);
-    displayCanvas().setTextColor(lines[i].color, bg);
-    displayCanvas().drawString(lines[i].text, kCenterX, y + h / 2);
+    drawLine(lines[i].text, y + h / 2, lines[i].font, lines[i].color, bg);
     y += h + kLineGap;
   }
   displayPresent();
@@ -98,7 +131,7 @@ void drawTextBlock(uint16_t bg, const TextLine* lines, size_t count) {
 void fitSsidLine() {
   strncpy(s_ssid_line, s_connecting_ssid, sizeof(s_ssid_line) - 1);
   s_ssid_line[sizeof(s_ssid_line) - 1] = '\0';
-  displayCanvas().setFont(uiFont(UiFont::kBody22));
+  displayCanvas().setFont(uiFont(UiFont::kTitle26));
   if (displayCanvas().textWidth(s_ssid_line) <= kConnectingTextMaxWidthPx) {
     return;
   }
@@ -157,11 +190,7 @@ void drawSpinnerDots() {
 }
 
 void drawSetupLabel(const char* text, int y, UiFont font, uint16_t color) {
-  auto& canvas = displayCanvas();
-  canvas.setFont(uiFont(fitFont(text, font)));
-  canvas.setTextSize(1);
-  canvas.setTextColor(color, kSetupBg);
-  canvas.drawString(text, kCenterX, y);
+  drawLine(text, y, fitFont(text, font), color, kSetupBg);
 }
 
 void drawQrScreen(const char* title, const char* payload, const char* line,
@@ -192,7 +221,7 @@ void drawQrScreen(const char* title, const char* payload, const char* line,
     }
   }
   drawSetupLabel(line, 280, UiFont::kCardinal20, config::kTextOnBlack);
-  drawSetupLabel(fallback, 307, UiFont::kSmall14, kColorDim);
+  drawSetupLabel(fallback, 307, UiFont::kMedium16, kColorDim);
   displayPresent();
 }
 
@@ -290,12 +319,11 @@ void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned 
   screen.setTextDatum(textdatum_t::middle_center);
   screen.setTextSize(1);
   auto line = [&](int y, const char* text, uint16_t ink, UiFont font) {
-    screen.setTextColor(ink, config::kColorBlack);
     for (int f = int(font); f >= 0; --f) {
       int d = abs(y - kCenterY) + lineHeight(UiFont(f)) / 2 + 3;
       int w = screen.textWidth(text) / 2 + 4;
       if (w*w + d*d <= 178*178) {
-        screen.drawString(text, kCenterX, y);
+        drawLine(text, y, UiFont(f), ink, config::kColorBlack);
         return;
       }
     }
@@ -306,7 +334,7 @@ void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned 
       snprintf(shortened, sizeof(shortened), "%.*s...", n, text);
       const int w = screen.textWidth(shortened) / 2 + 4;
       if (w*w + d*d <= 178*178) {
-        screen.drawString(shortened, kCenterX, y);
+        drawLine(shortened, y, UiFont::kSmall14, ink, config::kColorBlack);
         break;
       }
     }
@@ -318,26 +346,19 @@ void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned 
   if (std::getenv("C3_CURRENT")) current = std::getenv("C3_CURRENT");
 #endif
   snprintf(buf, sizeof(buf), "Current  %.15s", current);
-  line(96, buf, kColorDim, UiFont::kMedium16);
+  line(91, buf, kColorDim, UiFont::kCardinal20);
   snprintf(buf, sizeof(buf), "Update  %s", notice.version);
-  line(120, buf, config::kTextOnBlack, UiFont::kCardinal20);
+  line(118, buf, config::kTextOnBlack, UiFont::kBody22);
   for (int i = 0; i < 4; ++i)
-    line(158 + 24*i, notice.lines[i], config::kTextOnBlack, UiFont::kCardinal20);
+    line(153 + 27*i, notice.lines[i], config::kTextOnBlack, UiFont::kCardinal20);
   line(274, "TAP TO INSTALL", kAmber, UiFont::kBody22);
   statusScreenUpdateCountdown(seconds);
 }
 
 void statusScreenUpdateCountdown(unsigned seconds) {
-  auto& screen = displayCanvas();
-  // The RD03 draws directly to the panel. Clear only the old timer, including
-  // the extra digit when crossing from 10 to 9 seconds.
-  screen.fillRect(kCenterX - 48, 291, 96, 24, config::kColorBlack);
-  screen.setTextDatum(textdatum_t::middle_center);
-  screen.setTextSize(1);
-  screen.setFont(uiFont(UiFont::kMedium16));
-  screen.setTextColor(kColorDim, config::kColorBlack);
+  // Replace the entire timer in one push, including the old tens digit.
   char buf[16];
   snprintf(buf, sizeof(buf), "%u sec", seconds);
-  screen.drawString(buf, kCenterX, 303);
+  drawLine(buf, 303, UiFont::kCardinal20, kColorDim, config::kColorBlack, 96);
   displayPresent();
 }
