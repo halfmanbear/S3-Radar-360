@@ -1,9 +1,9 @@
 {
-  "version": "0.15.20",
+  "version": "0.15.21",
   "highlights": [
-    "Police and medical IDs",
-    "Steady update countdown",
-    "Canadian fleet lookup",
-    "Role symbol switches"
+    "GitHub download fix",
+    "Serial transfer logs",
+    "If stuck at 0 percent",
+    "Upload .pru via web UI"
   ]
 }
