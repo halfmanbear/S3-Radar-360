@@ -90,9 +90,15 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <div class="row"><label for="alt_unit">Altitude</label><select id="alt_unit"><option value="0">Feet</option><option value="1">Flight level</option><option value="2">Metres</option></select></div>
  <div class="row"><div><label for="speed_unit">Speed</label><small>Aircraft and weather wind</small></div><select id="speed_unit"><option value="0">Knots</option><option value="1">km/h</option><option value="2">mph</option></select></div>
  <div class="row"><div>Adaptive labels<small>In crowded traffic, show callsigns and rotate one full label. Press the radar button to open an aircraft card.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
+ <h3>Emergency services</h3>
+ <small>Identifies known operators by callsign and selected aircraft by address or registration. Coverage varies by country. Symbols do not indicate an active emergency.</small>
+ <div class="row"><label for="police_symbols">Show police symbols</label><label class="sw"><input id="police_symbols" type="checkbox" data-k="police_symbols"><span></span></label></div>
+ <div class="row"><label for="medical_symbols">Show medical symbols</label><label class="sw"><input id="medical_symbols" type="checkbox" data-k="medical_symbols"><span></span></label></div>
+ <details><summary style="cursor:pointer">Custom aircraft identification (optional)</summary>
+ <small>Separate entries with commas or spaces. These take priority over automatic matches. A match in both lists hides the symbol.</small>
  <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input type="text" id="police_ids" maxlength="192"></div>
  <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input type="text" id="medical_ids" maxlength="192"></div>
- <div style="font-size:12px;color:var(--dim)">UK police (UKP) and air ambulance (HLE) callsigns are detected automatically. These lists are optional.</div>
+ </details>
  <div class="row"><div>Callsign</div><label class="sw"><input type="checkbox" data-abit="1"><span></span></label></div>
  <div class="row"><div>Aircraft type</div><label class="sw"><input type="checkbox" data-abit="2"><span></span></label></div>
  <div class="row"><div>Altitude</div><label class="sw"><input type="checkbox" data-abit="4"><span></span></label></div>

@@ -48,6 +48,34 @@ int main() {
   strcpy(plane.registration, "G-MED");
   assert(role() == Role::Other);
 
+  plane = {};
+  strcpy(plane.callsign, "BPO12");
+  assert(role() == Role::Police);
+  strcpy(plane.callsign, "rga73b");
+  assert(role() == Role::Medical);
+  strcpy(plane.callsign, "RGA");
+  assert(role() == Role::Other);
+  strcpy(plane.callsign, "RGA1XX");
+  assert(role() == Role::Other);
+  strcpy(plane.callsign, "UKP12");
+  plane.hex = 0xA12345;
+  assert(aircraftRole(plane, "", "A12345") == Role::Medical);
+  assert(aircraftRole(plane, "a12345", "A12345") == Role::Other);
+  for (const auto& entry : services::adsb::emergency::kFleet) {
+    plane = {};
+    plane.hex = entry.hex;
+    assert(role() == entry.role);
+    plane.non_icao = true;
+    assert(role() == Role::Other);
+    strcpy(plane.registration, entry.registration);
+    assert(role() == entry.role);
+    plane.hex = 0;
+    assert(role() == entry.role);
+    plane.non_icao = false;
+    plane.hex = 0x123456;
+    assert(role() == Role::Other);
+  }
+
   using services::update::newerVersion;
   assert(newerVersion("v0.15.10", "0.15.9"));
   assert(!newerVersion("0.15.9", "0.15.10"));

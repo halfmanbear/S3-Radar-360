@@ -120,6 +120,8 @@ void handleState() {
   doc["max_ac"] = ui::radar::maxAircraft();
   doc["alt_unit"] = static_cast<uint8_t>(ui::radar::altUnit());
   doc["speed_unit"] = static_cast<uint8_t>(ui::radar::speedUnit());
+  doc["police_symbols"] = device::showRoleSymbols(true);
+  doc["medical_symbols"] = device::showRoleSymbols(false);
   doc["adaptive"] = ui::radar::adaptiveLabels();
   doc["police_ids"] = device::aircraftOverrides(true);
   doc["medical_ids"] = device::aircraftOverrides(false);
@@ -415,6 +417,8 @@ void handleSettings() {
     }
   }
   if (srv.hasArg("auto_day")) ui::theme::setAutoDaylight(argBool("auto_day"));
+  if (srv.hasArg("police_symbols")) device::setRoleSymbols(true, argBool("police_symbols"));
+  if (srv.hasArg("medical_symbols")) device::setRoleSymbols(false, argBool("medical_symbols"));
   if (srv.hasArg("adaptive")) ui::radar::setAdaptiveLabels(argBool("adaptive"));
   for (bool police : {true, false}) {
     const char* key = police ? "police_ids" : "medical_ids";

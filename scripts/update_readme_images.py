@@ -59,6 +59,7 @@ def web(frame):
                  lat=LAT, lon=LON, places=[], map_layers=127, ac_show=31, weatherCapable=True,
                  weather=True, sweep=True, clock=True, runways=True, adaptive=True, alerts=[],
                  brightness=255, rotation=0, timezone=0, min_alt=0, max_alt=60000, max_ac=64,
+                 police_symbols=True, medical_symbols=True,
                  police_ids="", medical_ids="", backup_ssid="", alt_unit=0, speed_unit=0,
                  ranges=[f"{x} km" for x in (5,10,15,25,50,100,200)], range=0,
                  map=dict(count=0,free=10420224,capacity=10420224), theme=0,

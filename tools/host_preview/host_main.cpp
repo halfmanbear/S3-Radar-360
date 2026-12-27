@@ -99,6 +99,7 @@ bool feed(const std::string& json_path, bool military_only) {
 
 // --- stand-ins for the device identity (normally derived from the chip's MAC)
 namespace services::device {
+bool showRoleSymbols(bool) { return true; }
 const char* aircraftOverrides(bool) { return ""; }
 uint8_t brightness() {
   const char* value = std::getenv("C3_BRIGHTNESS");

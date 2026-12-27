@@ -1,9 +1,9 @@
 {
-  "version": "0.15.18",
+  "version": "0.15.19",
   "highlights": [
-    "Daily update checks",
-    "Land and water shading",
-    "Clearer country borders",
-    "Smaller weather cache"
+    "More police callsigns",
+    "More medical callsigns",
+    "Canadian fleet lookup",
+    "Role symbol switches"
   ]
 }

@@ -29,7 +29,7 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 
 - RD03 board support: its 16 MB flash layout, 8 MB PSRAM and function button.
 - Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast and a rain scale.
-- Military, UK police and air ambulance symbols, and adaptive labels for busy skies.
+- Military, police and air ambulance symbols, and adaptive labels for busy skies.
 - An optional radar sweep and a clock.
 - QR codes to join the setup hotspot and to open the web page.
 - Daily GitHub release notifications. Every web update requires a physical tap.
@@ -53,7 +53,7 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 - Aircraft drawn by type — airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter — pointing along their heading, coloured by altitude (steady: small climbs and gaps in the data don't flicker the colour), with a speed line ahead and a trail behind.
 - An aircraft card: press the button for the nearest aircraft's callsign, registration, full type, altitude, heading, speed, squawk and route with country flags; press again for the next one.
 - Tags with callsign, type and altitude, plus a climb or descent arrow. Tags never overlap: in busy airspace, farther aircraft drop to one line or none.
-- Military aircraft as a gold diamond, UK police (`P`) and air ambulance (`+`) symbols, and a military-only mode.
+- Military aircraft as a gold diamond, police (`P`) and air ambulance (`+`) symbols, and a military-only mode.
 - Adaptive labels: in busy skies, callsigns only, with one aircraft's full tag rotating every five seconds.
 - Emergency alerts for squawk 7500, 7600 and 7700: flashing rings, a red squawk line and an `EMERGENCY` badge.
 - A local map under the traffic: coastline, lakes, rivers, borders, motorways, main roads, town names and airfields.
@@ -231,7 +231,7 @@ Once the radar is on your network, scan the QR code or open the address shown on
 | Section | What it does |
 |---|---|
 | Display | Live copy of the screen, refreshed about every 2 seconds, and the range buttons |
-| Aircraft | Military-only, ground aircraft, altitude limits, most aircraft shown, runways, distance, altitude and speed units, adaptive labels, police and medical aircraft lists, what to show for each aircraft, and the altitude colour key |
+| Aircraft | Military-only, ground aircraft, altitude limits, most aircraft shown, runways, distance, altitude and speed units, adaptive labels, police and medical symbols and custom lists, what to show for each aircraft, and the altitude colour key |
 | Map | Download or remove a map, and a switch for each layer |
 | Location | Where the radar is centred, and your saved locations |
 | Colours | Theme picker, Daylight by day, and the custom colour editor |
@@ -306,7 +306,17 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 
 Below the switches is a key to the altitude colours, from 0 to 42,000 ft and above. Every built-in theme uses this scale; it is hidden only for a custom theme with **Colour aircraft by altitude** switched off.
 
-Military status comes from the feed's aircraft database. Police and medical symbols use the UK CAA `UKP` and `HLE` callsign formats. Enter known aircraft as exact ICAO addresses or registrations in the corresponding web fields, separated by commas or spaces. [CAA callsign policy](https://www.caa.co.uk/publication/download/20508)
+Military status comes from the feed's aircraft database.
+
+#### Emergency services
+
+The stable v0.15.18 release recognises UK police and air ambulance callsigns and supports manual lists. The **v0.15.19 source build** adds international identification and separate switches for police (P) and medical (+) symbols. Both default to on. Switching one off leaves the aircraft visible. The symbols identify an aircraft or operator associated with a service. They do not establish whether a flight is responding to an emergency.
+
+- **Custom aircraft identification** takes priority. Enter six-digit ICAO hex addresses or exact registrations separated by commas or spaces. Existing lists carry over. A match in both lists suppresses the symbol.
+- **Callsigns** follow the [UK CAA rules](https://www.caa.co.uk/publication/download/20508) for `UKP` and `HLE`. The radar also checks 39 selected [FAA operator designators](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_2.html), including Germany's `CHX`, Switzerland's `RGA` and Australia's `FPL`. These require digits after the code and allow one final letter.
+- **Fleet lookup** covers 98 aircraft from selected Canadian police and medical organisations in the 25 December 2026 [Transport Canada register](https://wwwapps.tc.gc.ca/Saf-Sec-Sur/2/CCARCS-RIACC/download/ccarcsdb.zip). The radar checks the ICAO address or, if unavailable, the registration. If both are available they must agree.
+
+Coverage varies by country. All lookups run offline and the tables ship with firmware updates. To refresh the fleet, download the register and run `python3 scripts/build_emergency_aircraft.py /path/to/ccarcsdb.zip`. Review the owner list and generated changes before building. Only aircraft identifiers and role codes go into the firmware.
 
 ### Weather, sweep and clock
 
@@ -556,6 +566,7 @@ Fields accepted by `/api/settings`:
 | `max_ac` | Most aircraft shown, 1–64 |
 | `alt_unit`, `speed_unit` | 0 feet, 1 flight level, 2 metres; 0 knots, 1 km/h, 2 mph |
 | `adaptive` | Adaptive labels, 0 or 1 |
+| `police_symbols`, `medical_symbols` | Show police and medical symbols independently (0 or 1, both default to 1) |
 | `police_ids`, `medical_ids` | Lists of exact ICAO addresses or registrations |
 | `ac_show` | Bit mask: 1 callsign, 2 type, 4 altitude, 8 speed line, 16 trail |
 | `map_layers` | Bit mask: 1 coast and lakes, 2 rivers, 4 borders, 8 motorways, 16 main roads, 32 towns, 64 airfields |

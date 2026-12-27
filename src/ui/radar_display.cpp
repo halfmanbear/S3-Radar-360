@@ -1418,6 +1418,10 @@ void buildFrame() {
     item.selected = false;
     item.role = services::adsb::aircraftRole(plane, services::device::aircraftOverrides(true),
                                              services::device::aircraftOverrides(false));
+    if (item.role != services::adsb::Role::Other &&
+        !services::device::showRoleSymbols(item.role == services::adsb::Role::Police)) {
+      item.role = services::adsb::Role::Other;
+    }
     item.side = -1;
     for (size_t j = 0; j < s_tag_side_count; ++j) {
       if (s_tag_sides[j].hex == plane.hex) {

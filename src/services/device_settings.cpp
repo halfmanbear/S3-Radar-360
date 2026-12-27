@@ -89,6 +89,7 @@ bool s_invert = config::kDisplayInvert;
 constexpr size_t kOverrideCapacity = 193;
 char s_police[kOverrideCapacity] = "";
 char s_medical[kOverrideCapacity] = "";
+bool s_police_symbols = true, s_medical_symbols = true;
 bool s_weather = false;
 bool s_sweep = false;
 bool s_clock = true;
@@ -140,6 +141,8 @@ void init() {
   s_invert = prefs.getBool(kKeyInvert, config::kDisplayInvert);
   if (prefs.isKey("policeIds")) prefs.getString("policeIds", s_police, sizeof(s_police));
   if (prefs.isKey("medicalIds")) prefs.getString("medicalIds", s_medical, sizeof(s_medical));
+  s_police_symbols = prefs.getBool("policeSymbols", true);
+  s_medical_symbols = prefs.getBool("medicalSymbols", true);
   s_weather = prefs.getBool("weather", false);
   s_sweep = prefs.getBool("sweep", false);
   s_clock = prefs.getBool("clock", true);
@@ -224,6 +227,12 @@ void saveToggle(bool& value, bool on, const char* key) {
 }
 }
 
+bool showRoleSymbols(bool police) { return police ? s_police_symbols : s_medical_symbols; }
+void setRoleSymbols(bool police, bool on) {
+  saveToggle(police ? s_police_symbols : s_medical_symbols, on,
+             police ? "policeSymbols" : "medicalSymbols");
+}
+
 const char* aircraftOverrides(bool police) { return police ? s_police : s_medical; }
 
 bool setAircraftOverrides(bool police, const char* list) {
@@ -278,6 +287,7 @@ void setUkTimezone(bool uk) {
 
 void reset() {
   s_police[0] = s_medical[0] = 0;
+  s_police_symbols = s_medical_symbols = true;
   s_weather = false;
   s_sweep = false;
   s_clock = true;

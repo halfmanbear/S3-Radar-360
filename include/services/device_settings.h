@@ -41,6 +41,8 @@ void setRotation(long quarter_turns);
 bool invertColors();
 void setInvertColors(bool on);
 
+bool showRoleSymbols(bool police);
+void setRoleSymbols(bool police, bool on);
 const char* aircraftOverrides(bool police);
 bool setAircraftOverrides(bool police, const char* list);
 bool showWeather();
