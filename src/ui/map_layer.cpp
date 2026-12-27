@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
+#include "data/world_map.h"
 #include "services/radar_location.h"
 #include "ui/radar_range.h"
 #include "ui/radar_theme.h"
@@ -44,6 +46,16 @@ Visible s_visible[kMaxVisible];
 size_t s_visible_count = 0;
 /** More visible records than fit the cache: draw straight from the map instead. */
 bool s_overflow = false;
+
+/**
+ * Wide ranges (beyond the downloaded map's reach) draw the built-in world map
+ * instead; s_visible then holds indices into data::world_map::kLines.
+ */
+bool s_world = false;
+int16_t s_world_lon = 0;  // centre, in world map units
+int16_t s_world_lat = 0;
+int64_t s_world_qx = 0;   // world units -> screen px, * 65536
+int64_t s_world_qy = 0;
 
 uint16_t rd16(const uint8_t* p) {
   return static_cast<uint16_t>(p[0] | (p[1] << 8));
@@ -211,11 +223,117 @@ float centerOffsetKm() {
   return sqrtf(dx * dx + dy * dy);
 }
 
+#if PLANE_RADAR_WORLD_MAP
+namespace {
+
+inline int worldX(int16_t lon) {
+  const int16_t d = static_cast<int16_t>(static_cast<uint16_t>(lon - s_world_lon));
+  return kCx + static_cast<int>((d * s_world_qx + 0x8000) >> 16);
+}
+inline int worldY(int16_t lat) {
+  return kCy - static_cast<int>(((lat - s_world_lat) * s_world_qy + 0x8000) >> 16);
+}
+
+void prepareWorld() {
+  namespace wm = data::world_map;
+  const float lat = static_cast<float>(services::location::lat());
+  const float lon = static_cast<float>(services::location::lon());
+  const float px_per_km = static_cast<float>(radar::kGridOuterRadius) /
+                          radar::rangeCurrent().outer_km;
+  const float px_per_unit = wm::kDegPerUnit * kKmPerDeg * px_per_km;
+  const float cos_lat = std::max(0.05f, cosf(lat * kDegToRad));
+  s_world_qx = static_cast<int64_t>(llroundf(px_per_unit * cos_lat * 65536.0f));
+  s_world_qy = static_cast<int64_t>(llroundf(px_per_unit * 65536.0f));
+  s_world_lon = static_cast<int16_t>(lroundf(lon / wm::kDegPerUnit));
+  s_world_lat = static_cast<int16_t>(lroundf(lat / wm::kDegPerUnit));
+  // Half the screen, in world units, with a margin.
+  const int half_lat = static_cast<int>(kCx / px_per_unit) + 8;
+  const int half_lon = static_cast<int>(kCx / (px_per_unit * cos_lat)) + 8;
+  for (size_t i = 0; i < wm::kLineCount; ++i) {
+    const wm::Line& line = wm::kLines[i];
+    if (!layerEnabled(line.layer, s_toggles)) continue;
+    if (line.max_lat < s_world_lat - half_lat || line.min_lat > s_world_lat + half_lat) continue;
+    const int16_t d0 = static_cast<int16_t>(static_cast<uint16_t>(line.min_lon - s_world_lon));
+    const int16_t d1 = static_cast<int16_t>(static_cast<uint16_t>(line.max_lon - s_world_lon));
+    if (d0 <= d1 && (d1 < -half_lon || d0 > half_lon)) continue;
+    if (s_visible_count >= kMaxVisible) break;
+    Visible& v = s_visible[s_visible_count++];
+    v.offset = static_cast<uint32_t>(i);
+    v.y0 = static_cast<int16_t>(std::max(worldY(line.max_lat), 0));
+    v.y1 = static_cast<int16_t>(std::min(worldY(line.min_lat), radar::kSize - 1));
+  }
+  s_drawable = true;
+}
+
+/**
+ * Trim a segment to the screen square (Liang-Barsky). World runs can reach far
+ * off screen, and the line drawer expects nearby coordinates.
+ */
+bool clipToScreen(int& x0, int& y0, int& x1, int& y1) {
+  const float lo = 0.0f, hi = static_cast<float>(radar::kSize - 1);
+  const float dx = static_cast<float>(x1 - x0), dy = static_cast<float>(y1 - y0);
+  float t0 = 0.0f, t1 = 1.0f;
+  const float p[4] = {-dx, dx, -dy, dy};
+  const float q[4] = {x0 - lo, hi - x0, y0 - lo, hi - y0};
+  for (int i = 0; i < 4; ++i) {
+    if (p[i] == 0.0f) {
+      if (q[i] < 0.0f) return false;
+      continue;
+    }
+    const float t = q[i] / p[i];
+    if (p[i] < 0.0f) t0 = std::max(t0, t);
+    else t1 = std::min(t1, t);
+    if (t0 > t1) return false;
+  }
+  const int ax = x0, ay = y0;
+  x0 = ax + static_cast<int>(lroundf(t0 * dx));
+  y0 = ay + static_cast<int>(lroundf(t0 * dy));
+  x1 = ax + static_cast<int>(lroundf(t1 * dx));
+  y1 = ay + static_cast<int>(lroundf(t1 * dy));
+  return true;
+}
+
+void drawWorldRun(const data::world_map::Line& line) {
+  const canvas::LineStyle style = styleFor(line.layer);
+  const int16_t* pt = data::world_map::kPoints + 2 * line.first;
+  int px = worldX(pt[0]);
+  int py = worldY(pt[1]);
+  for (uint32_t k = 1; k < line.count; ++k) {
+    pt += 2;
+    const int x = worldX(pt[0]);
+    const int y = worldY(pt[1]);
+    if (k + 1 < line.count && std::abs(x - px) + std::abs(y - py) < 2) continue;
+    if (std::abs(x - px) > 8 * radar::kSize) {  // wrapped round the world
+      px = x;
+      py = y;
+      continue;
+    }
+    int ax = px, ay = py, bx = x, by = y;
+    if (clipToScreen(ax, ay, bx, by)) canvas::thinLine(ax, ay, bx, by, style, kClipR);
+    px = x;
+    py = y;
+  }
+}
+
+}  // namespace
+#endif
+
+bool worldMode() { return s_world; }
+
 void prepare(uint8_t toggles) {
   s_visible_count = 0;
   s_overflow = false;
   s_drawable = false;
   s_toggles = toggles;
+  s_world = radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm;
+#if PLANE_RADAR_WORLD_MAP
+  if (s_world) {
+    if (toggles != 0) prepareWorld();
+    return;
+  }
+#else
+  s_world = false;
+#endif
   // Zoomed out past the map's own reach, it would be a small patch in the middle.
   if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm ||
       radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm) {
@@ -296,6 +414,17 @@ void drawLines() {
   }
   const int band_top = canvas::s_by - 1;
   const int band_bottom = canvas::s_by + canvas::kBandH;
+#if PLANE_RADAR_WORLD_MAP
+  if (s_world) {
+    for (size_t i = 0; i < s_visible_count; ++i) {
+      const Visible& v = s_visible[i];
+      if (v.y1 >= band_top && v.y0 <= band_bottom) {
+        drawWorldRun(data::world_map::kLines[v.offset]);
+      }
+    }
+    return;
+  }
+#endif
   if (!s_overflow) {
     for (size_t i = 0; i < s_visible_count; ++i) {
       const Visible& v = s_visible[i];
@@ -335,6 +464,28 @@ size_t collectLabels(LabelCandidate* out, size_t max_out) {
   if (!s_drawable || max_out == 0) {
     return 0;
   }
+#if PLANE_RADAR_WORLD_MAP
+  if (s_world) {
+    if (!(s_toggles & kShowTowns)) return 0;
+    const int limit = radar::kGridOuterRadius - 14;
+    size_t count = 0;
+    for (size_t i = 0; i < data::world_map::kCityCount && count < max_out; ++i) {
+      const data::world_map::City& city = data::world_map::kCities[i];
+      const int x = worldX(city.lon);
+      const int y = worldY(city.lat);
+      const int dx = x - kCx;
+      const int dy = y - kCy;
+      if (dx * dx + dy * dy > limit * limit) continue;
+      LabelCandidate& c = out[count++];
+      c.x = static_cast<int16_t>(x);
+      c.y = static_cast<int16_t>(y);
+      c.rank = city.rank;
+      c.airfield = false;
+      snprintf(c.text, sizeof(c.text), "%s", city.name);
+    }
+    return count;
+  }
+#endif
   // Villages only when zoomed in enough for them to be useful.
   const float px_per_km = static_cast<float>(radar::kGridOuterRadius) /
                           radar::rangeCurrent().outer_km;

@@ -11,8 +11,11 @@ namespace services::adsb {
 void buildFilter(JsonDocument& filter);
 
 /**
- * Convert the feed's "ac" array into Aircraft records, keeping those that pass
- * `filter` (emergencies first, then the nearest). Returns the count.
+ * Convert the feed's "ac" array into Aircraft records, keeping up to `max_out`
+ * of those that pass `filter`: emergencies first, then military aircraft
+ * (nearest first), then the rest spread evenly over the area: one from each of
+ * 32 equal-area cells (8 bearings x 4 distance bands) in turn, nearest first
+ * within a cell. Returns the count.
  */
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
                      const Filter& filter, double center_lat, double center_lon);

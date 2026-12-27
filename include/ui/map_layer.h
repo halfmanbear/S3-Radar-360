@@ -78,6 +78,11 @@ float centerOffsetKm();
  * and toggles. Call when any of those change - not per frame.
  */
 void prepare(uint8_t toggles);
+/**
+ * true when the last prepare() picked the built-in world map (ranges past
+ * radar::kMapMaxOuterKm), which needs no downloaded map.
+ */
+bool worldMode();
 
 /** Draw the prepared lines into the strip currently being rendered. */
 void drawLines();

@@ -189,8 +189,11 @@ void handleBootButton() {
   uint32_t held = 0;
   // While held, the range steps on its own: first after 1.5 s, then each second.
   if (bootButtonHeld(held)) g_button_ms = millis() ? millis() : 1;
-  if (bootButtonHeld(held) && !g_info_screen_until_ms &&
-      !services::web::updateAwaitingTap() && held < config::kBootResetHoldMs) {
+  // No range steps while an update waits for its tap or is being installed.
+  const bool updating =
+      services::web::updateAwaitingTap() || services::web::updateInProgress();
+  if (bootButtonHeld(held) && !g_info_screen_until_ms && !updating &&
+      held < config::kBootResetHoldMs) {
     stepRangeForHold(held);
   }
   while (bootButtonConsumeTap(released, held)) {
@@ -206,7 +209,7 @@ void handleBootButton() {
       return;
     }
     if (held >= config::kBootRangeHoldMs) {
-      stepRangeForHold(held);  // any step the loop missed before release
+      if (!updating) stepRangeForHold(held);  // any step the loop missed before release
       g_hold_steps = 0;
       continue;
     }

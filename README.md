@@ -155,7 +155,7 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 | On screen | Meaning |
 |---|---|
 | Centre dot | Your location |
-| Rings | Distance; the label on the right is the distance of the third ring. Ranges are 5, 10, 15, 25, 50, 100 and 200 km. The downloaded map is hidden beyond 25 km, and runways beyond 50 km. |
+| Rings | Distance; the label on the right is the distance of the third ring. Ranges are 5, 10, 15, 25, 50, 100 and 200 km. From 50 km a built-in map of coastlines, lakes, country borders and cities replaces the downloaded one, and runways are hidden beyond 50 km. |
 | Aircraft shape | The type of aircraft, pointing where the nose points: airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter. Without type data, the shape comes from the feed's size category. |
 | Gold aircraft with a gold ring, and a card | The aircraft on the aircraft card (see [The button](#the-button)) |
 | Aircraft colour | Altitude: orange (low) → yellow → green → cyan → blue → purple (high). The web page shows the full scale. Bright orange in every theme: on the ground, when **Aircraft on the ground** is on. |
@@ -249,6 +249,8 @@ Things to know:
 - Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
 - Deleting a map frees its space only once every map stored after it is also removed.
 
+At 50 km and beyond, the radar draws a simpler built-in map instead, with no download needed: coastlines, lakes and country borders from Natural Earth 1:50m, and cities of 150,000 people or more and capitals from Natural Earth 1:10m. The **Coastline and lakes**, **Borders** and **Town names** switches apply to it too. This map is on the RD03 only; the SuperMini boards have no room for it.
+
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
 ### Aircraft options
@@ -258,7 +260,7 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 | Military aircraft only | Hides everything not flagged military and shows a `MIL ONLY` badge, so an empty radar isn't mistaken for a fault |
 | Aircraft on the ground | Shows taxiing and parked aircraft, in orange |
 | Lowest altitude, Highest altitude | Hide aircraft below or above a height. Aircraft of unknown altitude still show. |
-| Most aircraft shown | Keep only the nearest 5–64 aircraft |
+| Most aircraft shown | Keep at most 5–64 aircraft. When there are more, emergencies come first, then military aircraft (nearest first), then the rest spread evenly around the circle so the edges of a wide range aren't left empty. |
 | Show airport runways | Every runway and airport code: large airports from the built-in database, and smaller airfields from a downloaded map when its **Airfields** layer is on. Up to the 50 km range. |
 | Distances in miles | Range labels in miles instead of kilometres; also °F and inches on the weather page |
 | Altitude | Feet, flight level (`FL350`) or metres, on tags and the card |
@@ -315,7 +317,7 @@ The radar validates the board ID, app length and SHA-256 before selecting the in
 
 | Row | What it tells you |
 |---|---|
-| Last restart | Why the chip last restarted: power on, restart, crash, watchdog or brownout (supply voltage dropped) |
+| Last restart | Why the chip last restarted: power on, restart, crash, watchdog or brownout (supply voltage dropped). After a watchdog restart, `/api/state` also gives `health.last_run`: the step each task was on when the previous run ended and how long before, and how long core 0's idle task had been kept out (see `include/services/crash_trace.h`). |
 | Board | Chip type and cores |
 | Running for | Time since the last restart |
 | Free memory | Now, the lowest it has been, and the largest free block |
@@ -393,7 +395,7 @@ Pushing a tag such as `v1.0.0` makes GitHub Actions build every target and attac
 | `src/ui/radar_display.cpp` | Radar drawing |
 | `src/ui/strip_canvas.cpp`, `include/ui/retained_display.h` | Low-level drawing into the strip buffer, and the faster display mode |
 | `src/ui/theme.cpp` | Colour themes and the altitude colour scale |
-| `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and flash storage |
+| `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and flash storage; the built-in wide-range map (`scripts/build_world_map.py`) |
 | `src/ui/status_screens.cpp` | Setup, QR and status screens |
 | `src/services/weather.cpp` | Rain frame download and playback |
 | `src/services/forecast.cpp`, `route.cpp` | Open-Meteo conditions and forecast, and adsbdb flight routes |
@@ -529,7 +531,7 @@ If red and blue are swapped on a DIY panel, set `kDisplayRgbOrder` to `false` in
 - Aircraft data: [adsb.fi](https://opendata.adsb.fi/), [adsb.lol](https://www.adsb.lol/) and [airplanes.live](https://airplanes.live/).
 - Weather data: [RainViewer](https://www.rainviewer.com/) (rain radar) and [Open-Meteo](https://open-meteo.com/) (conditions and forecast, CC BY 4.0).
 - Flight routes: [adsbdb](https://www.adsbdb.com/). Aircraft type designators: ICAO Doc 8643, via [tar1090-db](https://github.com/wiedehopf/tar1090-db). Country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT).
-- Airport data: [OurAirports](https://ourairports.com/). Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via the Overpass API.
+- Airport data: [OurAirports](https://ourairports.com/). Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via the Overpass API. Wide-range map: [Natural Earth](https://www.naturalearthdata.com/) (public domain).
 - Libraries: [LovyanGFX](https://github.com/lovyan03/LovyanGFX), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson).
 
 Released under the [MIT licence](LICENSE).

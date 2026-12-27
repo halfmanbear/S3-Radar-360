@@ -58,12 +58,15 @@ std::atomic<uint32_t> s_ok_count{0};
 std::atomic<uint32_t> s_fail_count{0};
 std::atomic<int> s_last_status{0};
 constexpr int kConnectTimeoutMs = 5000;  // TLS handshake needs room
-#if PLANE_RADAR_WIDE_RANGES
-// A 200 km reply in a busy sky is about 150 KB.
-constexpr unsigned long kRequestTimeoutMs = 10000;
-#else
 constexpr unsigned long kRequestTimeoutMs = 6000;
-#endif
+/**
+ * The 50 to 200 km replies run up to ~150 KB, read at idle priority alongside
+ * the weather: allow them longer.
+ */
+constexpr unsigned long kWideRequestTimeoutMs = 20000;
+constexpr float kWideRequestRadiusKm = 50.0f;  // the 50 km range and up
+/** Limit for the request in progress (only the fetch task touches it). */
+unsigned long s_timeout_ms = kRequestTimeoutMs;
 
 #if defined(BOARD_HAS_PSRAM)
 /**
@@ -108,7 +111,7 @@ void pollNetwork() {
 int performGetWithPoll(HTTPClient& http) {
   http.setConnectTimeout(kConnectTimeoutMs);
   const unsigned long started = millis();
-  while (millis() - started < kRequestTimeoutMs) {
+  while (millis() - started < s_timeout_ms) {
     pollNetwork();
     const int code = http.GET();
     if (code > 0) {
@@ -154,7 +157,7 @@ class PollingSocketSource {
   bool refill() {
     pos_ = 0;
     len_ = 0;
-    while (millis() - started_ < kRequestTimeoutMs) {
+    while (millis() - started_ < s_timeout_ms) {
       pollNetwork();
       const int available = stream_->available();
       if (available > 0) {
@@ -274,6 +277,7 @@ namespace {
 
 bool fetchFrom(const Source& src, const Query& query) {
   s_last_status = 0;
+  s_timeout_ms = query.radius > kWideRequestRadiusKm ? kWideRequestTimeoutMs : kRequestTimeoutMs;
   trace::mark(trace::kAdsb, trace::kAdsbRequest);
   char url[160];
   formatFeedUrl(url, sizeof(url), src.prefix, src.lon_sep, src.dist_sep,
@@ -297,7 +301,7 @@ bool fetchFrom(const Source& src, const Query& query) {
   static const char* kWantedHeaders[] = {"Transfer-Encoding"};
   http.collectHeaders(kWantedHeaders, 1);
 
-  http.setTimeout(kRequestTimeoutMs);
+  http.setTimeout(s_timeout_ms);
   const int code = performGetWithPoll(http);
   s_last_status = code;
   if (code != HTTP_CODE_OK) {

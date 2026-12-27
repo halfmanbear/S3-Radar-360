@@ -7,6 +7,7 @@
 #include <freertos/semphr.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -336,73 +337,147 @@ void buildFilter(JsonDocument& filter) {
 #endif
 }
 
+namespace {
+
+/**
+ * Checks that drop a plane outright, and the fields the choice needs.
+ * Returns false for planes that are never shown.
+ */
+bool admit(const JsonObject& plane, const Filter& filter, Aircraft* c) {
+  if (!plane["lat"].is<float>() || !plane["lon"].is<float>()) return false;
+  if (isSurfaceObject(plane)) return false;
+  // dbFlags bit 0 = military (readsb / tar1090 aircraft database).
+  c->military = (plane["dbFlags"].as<unsigned>() & 1u) != 0;
+  // Emergencies are always shown, whatever the filter.
+  c->emergency = pickEmergency(plane);
+  fillAltitude(c, plane);
+  if (!filter.passes(c->military, c->emergency, c->alt_ft)) return false;
+  c->lat = plane["lat"].as<float>();
+  c->lon = plane["lon"].as<float>();
+  if (!std::isfinite(c->lat) || !std::isfinite(c->lon) || std::fabs(c->lat) > 90.0f ||
+      std::fabs(c->lon) > 180.0f) {
+    return false;
+  }
+  // seen_pos: seconds since this position was measured. Use it as the
+  // dead-reckoning age offset and drop fixes past the freshness limit.
+  float seen_pos = 0.0f;
+  readJsonFloat(plane, "seen_pos", &seen_pos);
+  if (seen_pos < 0.0f) seen_pos = 0.0f;
+  if (!std::isfinite(seen_pos) || seen_pos * 1000.0f > config::kAdsbStaleMs) return false;
+  c->pos_age_ms = static_cast<uint32_t>(seen_pos * 1000.0f);
+  return true;
+}
+
+/** A plane that passed admit(), waiting for the choice of which to keep. */
+struct Pick {
+  uint16_t index;  // position in the feed's array
+  uint8_t rank;    // 0 emergency, 1 military, 2 the rest
+  uint8_t cell;    // bearing sector * kBands + distance band
+  float d2;        // squared distance (degrees, longitude scaled)
+};
+constexpr size_t kMaxPicks = 512;
+constexpr int kSectors = 8;
+/** Distance bands of equal area, so every cell covers the same ground. */
+constexpr int kBands = 4;
+constexpr int kCells = kSectors * kBands;
+// Only the fetch task parses; static keeps ~6 KB off its stack.
+Pick s_picks[kMaxPicks];
+uint16_t s_chosen[kMaxAircraft];
+
+}  // namespace
+
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
                      const Filter& filter, double center_lat, double center_lon) {
-  if (max_out == 0) return 0;
+  if (max_out > kMaxAircraft) max_out = kMaxAircraft;
+  if (max_out == 0 || ac.isNull()) return 0;
   const double lon_scale = std::cos(center_lat * 0.0174532925199433);
-  const auto distance = [=](float lat, float lon) {
-    const double dx = std::remainder(lon - center_lon, 360.0) * lon_scale;
-    const double dy = lat - center_lat;
-    return dx * dx + dy * dy;
-  };
-  const auto better = [&](const Aircraft& a, const Aircraft& b) {
-    if ((a.emergency != 0) != (b.emergency != 0)) return a.emergency != 0;
-    return distance(a.lat, a.lon) < distance(b.lat, b.lon);
-  };
-  size_t n = 0;
-  if (ac.isNull()) {
-    return 0;
-  }
+
+  // Pass 1: every plane that may be shown, with its rank and place.
+  size_t picks = 0;
+  float max_d2 = 0.0f;
+  uint16_t index = 0;
   for (JsonObject plane : ac) {
-    if (!plane["lat"].is<float>() || !plane["lon"].is<float>()) {
-      continue;
-    }
-    if (isSurfaceObject(plane)) continue;
-    // dbFlags bit 0 = military (readsb / tar1090 aircraft database).
-    const bool military = (plane["dbFlags"].as<unsigned>() & 1u) != 0;
-    // Emergencies are always shown, whatever the filter.
-    const uint8_t emergency = pickEmergency(plane);
-    Aircraft candidate{};
-    fillAltitude(&candidate, plane);
-    if (!filter.passes(military, emergency, candidate.alt_ft)) {
-      continue;
-    }
-    candidate.military = military;
-    candidate.emergency = emergency;
-    candidate.hex = parseHex(plane, candidate.non_icao);
-    candidate.shape = pickShape(plane);
-    candidate.trail_count = 0;
-
-    candidate.lat = plane["lat"].as<float>();
-    candidate.lon = plane["lon"].as<float>();
-    if (!std::isfinite(candidate.lat) || !std::isfinite(candidate.lon) ||
-        std::fabs(candidate.lat) > 90.0f || std::fabs(candidate.lon) > 180.0f) {
-      continue;
-    }
-    candidate.nose_deg = pickNoseHeading(plane);
-    candidate.track_deg = pickTrackHeading(plane);
-    candidate.gs_knots = pickGroundSpeed(plane);
-
-    // seen_pos: seconds since this position was measured. Use it as the
-    // dead-reckoning age offset and drop fixes past the freshness limit.
-    float seen_pos = 0.0f;
-    readJsonFloat(plane, "seen_pos", &seen_pos);
-    if (seen_pos < 0.0f) seen_pos = 0.0f;
-    if (!std::isfinite(seen_pos) || seen_pos * 1000.0f > config::kAdsbStaleMs) continue;
-    candidate.pos_age_ms = static_cast<uint32_t>(seen_pos * 1000.0f);
-
-    fillTagFields(&candidate, plane);
-    if (n < max_out) {
-      out[n++] = candidate;
-    } else {
-      size_t worst = 0;
-      for (size_t i = 1; i < n; ++i) {
-        if (better(out[worst], out[i])) worst = i;
+    const uint16_t at = index++;
+    Aircraft c{};
+    if (!admit(plane, filter, &c)) continue;
+    const double dx = std::remainder(c.lon - center_lon, 360.0) * lon_scale;
+    const double dy = c.lat - center_lat;
+    Pick pick{at, static_cast<uint8_t>(c.emergency ? 0 : c.military ? 1 : 2), 0,
+              static_cast<float>(dx * dx + dy * dy)};
+    double bearing = std::atan2(dx, dy);  // 0 = north, clockwise
+    if (bearing < 0) bearing += 2 * 3.14159265358979;
+    const int sector = std::min(kSectors - 1, static_cast<int>(bearing * kSectors /
+                                                                (2 * 3.14159265358979)));
+    pick.cell = static_cast<uint8_t>(sector * kBands);  // band added once max_d2 is known
+    if (pick.rank == 2) max_d2 = std::max(max_d2, pick.d2);
+    if (picks < kMaxPicks) {
+      s_picks[picks++] = pick;
+    } else if (pick.rank < 2) {
+      // Full: an emergency or military plane displaces an ordinary one.
+      for (size_t i = picks; i-- > 0;) {
+        if (s_picks[i].rank == 2) {
+          s_picks[i] = pick;
+          break;
+        }
       }
-      if (better(candidate, out[worst])) out[worst] = candidate;
     }
   }
-  return n;
+  for (size_t i = 0; i < picks; ++i) {
+    Pick& p = s_picks[i];
+    if (p.rank != 2 || max_d2 <= 0.0f) continue;
+    p.cell += static_cast<uint8_t>(std::min(kBands - 1, static_cast<int>(kBands * p.d2 / max_d2)));
+  }
+
+  // Choose: emergencies, then military, nearest first; then the rest spread
+  // evenly, one from each cell in turn, nearest first within a cell.
+  std::sort(s_picks, s_picks + picks, [](const Pick& a, const Pick& b) {
+    if (a.rank != b.rank) return a.rank < b.rank;
+    if (a.rank == 2 && a.cell != b.cell) return a.cell < b.cell;
+    return a.d2 < b.d2;
+  });
+  size_t n = 0;
+  size_t i = 0;
+  for (; i < picks && s_picks[i].rank < 2 && n < max_out; ++i) s_chosen[n++] = s_picks[i].index;
+  while (i < picks && s_picks[i].rank < 2) ++i;
+  size_t next[kCells];
+  size_t stop[kCells];
+  for (int c = 0; c < kCells; ++c) next[c] = stop[c] = 0;
+  for (size_t k = picks; k-- > i;) {
+    next[s_picks[k].cell] = k;
+    if (stop[s_picks[k].cell] == 0) stop[s_picks[k].cell] = k + 1;  // k + 1 >= 1
+  }
+  for (bool progress = true; progress && n < max_out;) {
+    progress = false;
+    for (int band = 0; band < kBands && n < max_out; ++band) {
+      for (int sector = 0; sector < kSectors && n < max_out; ++sector) {
+        const int c = sector * kBands + band;
+        if (next[c] < stop[c]) {
+          s_chosen[n++] = s_picks[next[c]++].index;
+          progress = true;
+        }
+      }
+    }
+  }
+  std::sort(s_chosen, s_chosen + n);
+
+  // Pass 2: full records for the chosen planes, in feed order.
+  size_t filled = 0;
+  index = 0;
+  for (JsonObject plane : ac) {
+    if (filled >= n) break;
+    if (index++ != s_chosen[filled]) continue;
+    Aircraft& c = out[filled++];
+    c = Aircraft{};
+    admit(plane, filter, &c);
+    c.hex = parseHex(plane, c.non_icao);
+    c.shape = pickShape(plane);
+    c.trail_count = 0;
+    c.nose_deg = pickNoseHeading(plane);
+    c.track_deg = pickTrackHeading(plane);
+    c.gs_knots = pickGroundSpeed(plane);
+    fillTagFields(&c, plane);
+  }
+  return filled;
 }
 
 void publish(Aircraft* list, size_t count) {

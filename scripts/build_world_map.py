@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Generate the built-in world map drawn at the 50 to 200 km ranges.
+
+    python3 scripts/build_world_map.py path/to/natural-earth-vector/geojson
+
+Reads the Natural Earth 1:50m files (public domain, naturalearthdata.com):
+ne_50m_coastline, ne_50m_lakes, ne_50m_admin_0_boundary_lines_land, and the 1:10m
+ne_10m_populated_places_simple for cities. Lines are simplified, split into short runs
+with a bounding box each (so the radar can skip what is off screen), and
+stored as int16 longitude / latitude in units of 180/32768 degree (~600 m).
+
+Output: src/data/world_map_data.cpp
+"""
+
+import json
+import sys
+import unicodedata
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / "src" / "data" / "world_map_data.cpp"
+
+# Layer numbers match ui::map::Layer.
+COAST, LAKE, BORDER = 0, 1, 3
+TOLERANCE_DEG = 0.006   # Douglas-Peucker tolerance, about 650 m
+MAX_RUN = 48            # points per stored run
+MIN_CITY_POP = 150_000
+
+
+def q(deg: float) -> int:
+    return max(-32767, min(32767, round(deg * 32768 / 180)))
+
+
+def simplify(points, tol):
+    """Douglas-Peucker on (lon, lat) in degrees, longitude scaled by latitude."""
+    if len(points) < 3:
+        return points
+    import math
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        a, b = stack.pop()
+        (x0, y0), (x1, y1) = points[a], points[b]
+        k = math.cos(math.radians((y0 + y1) / 2))
+        dx, dy = (x1 - x0) * k, y1 - y0
+        length = math.hypot(dx, dy)
+        best, best_d = -1, tol
+        for i in range(a + 1, b):
+            px, py = (points[i][0] - x0) * k, points[i][1] - y0
+            d = abs(dx * py - dy * px) / length if length else math.hypot(px, py)
+            if d > best_d:
+                best, best_d = i, d
+        if best >= 0:
+            keep[best] = True
+            stack += [(a, best), (best, b)]
+    return [p for p, k in zip(points, keep) if k]
+
+
+def lines_of(geometry):
+    kind, coords = geometry["type"], geometry["coordinates"]
+    if kind == "LineString":
+        return [coords]
+    if kind == "MultiLineString":
+        return coords
+    if kind == "Polygon":
+        return coords
+    if kind == "MultiPolygon":
+        return [ring for poly in coords for ring in poly]
+    return []
+
+
+def load_lines(path: Path, layer: int, min_lake_km2: float = 0.0):
+    out = []
+    for feature in json.loads(path.read_text())["features"]:
+        geometry = feature.get("geometry")
+        if not geometry:
+            continue
+        for line in lines_of(geometry):
+            pts = simplify([(p[0], p[1]) for p in line], TOLERANCE_DEG)
+            qp = []
+            for lon, lat in pts:
+                p = (q(lon), q(lat))
+                if qp and abs(p[0] - qp[-1][0]) > 32768:
+                    # Crossing the 180th meridian: end the line here, or its
+                    # bounding box would span the whole world.
+                    if len(qp) >= 2:
+                        out.append((layer, qp))
+                    qp = []
+                if not qp or qp[-1] != p:
+                    qp.append(p)
+            if len(qp) >= 2:
+                out.append((layer, qp))
+    return out
+
+
+def runs(layer, pts):
+    i = 0
+    while i < len(pts) - 1:
+        chunk = pts[i:i + MAX_RUN]
+        yield layer, chunk
+        i += MAX_RUN - 1  # runs share their end point
+
+
+def ascii_name(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return text.replace("\\", "").replace('"', "")[:19]
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    src = Path(sys.argv[1])
+    lines = []
+    lines += load_lines(src / "ne_50m_coastline.geojson", COAST)
+    lines += load_lines(src / "ne_50m_lakes.geojson", LAKE)
+    lines += load_lines(src / "ne_50m_admin_0_boundary_lines_land.geojson", BORDER)
+
+    points, records = [], []
+    for layer, pts in lines:
+        for lay, chunk in runs(layer, pts):
+            lons = [p[0] for p in chunk]
+            lats = [p[1] for p in chunk]
+            records.append((lay, len(chunk), len(points) // 2,
+                            min(lons), min(lats), max(lons), max(lats)))
+            for lon, lat in chunk:
+                points += [lon, lat]
+
+    cities = []
+    for feature in json.loads((src / "ne_10m_populated_places_simple.geojson").read_text())["features"]:
+        p = feature["properties"]
+        pop = p.get("pop_max") or 0
+        capital = p.get("adm0cap") == 1
+        if pop < MIN_CITY_POP and not capital:
+            continue
+        name = ascii_name(p.get("nameascii") or p.get("name") or "")
+        if not name:
+            continue
+        lon, lat = feature["geometry"]["coordinates"][:2]
+        rank = 3 if pop >= 1_000_000 or capital else 2
+        cities.append((pop, q(lon), q(lat), rank, name))
+    cities.sort(key=lambda c: -c[0])  # most important first
+
+    with OUT.open("w") as f:
+        f.write("// Generated by scripts/build_world_map.py from Natural Earth 1:50m\n")
+        f.write("// (public domain, naturalearthdata.com). Do not edit.\n")
+        f.write('#include "data/world_map.h"\n\n#if PLANE_RADAR_WORLD_MAP\n\n')
+        f.write("namespace data::world_map {\n\n")
+        f.write(f"const int16_t kPoints[] = {{\n")
+        for i in range(0, len(points), 16):
+            f.write("    " + ",".join(map(str, points[i:i + 16])) + ",\n")
+        f.write("};\n\n")
+        f.write("const Line kLines[] = {\n")
+        for r in records:
+            f.write("    {%d,%d,%d,%d,%d,%d,%d},\n" % r)
+        f.write("};\n")
+        f.write(f"const size_t kLineCount = {len(records)};\n\n")
+        f.write("const City kCities[] = {\n")
+        for _, lon, lat, rank, name in cities:
+            f.write(f'    {{{lon},{lat},{rank},"{name}"}},\n')
+        f.write("};\n")
+        f.write(f"const size_t kCityCount = {len(cities)};\n\n")
+        f.write("}  // namespace data::world_map\n\n#endif\n")
+    size = len(points) * 2 + len(records) * 14 + sum(len(c[4]) + 9 for c in cities)
+    print(f"{len(records)} runs, {len(points) // 2} points, {len(cities)} cities, "
+          f"about {size // 1024} KB -> {OUT}")
+
+
+if __name__ == "__main__":
+    main()

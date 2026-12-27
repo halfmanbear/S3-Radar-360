@@ -128,6 +128,22 @@ int main() {
   assert((nearest[0].hex == 6) != (nearest[1].hex == 6));
   assert(nearest[0].hex == 2 || nearest[1].hex == 2);
 
+  // Choice: military before the rest, then spread over the area rather than
+  // only the nearest (a nearest-only pick would take three of the close four).
+  assert(!deserializeJson(doc, R"({"ac":[
+    {"lat":51,"lon":0.001,"hex":"000001"},
+    {"lat":51,"lon":0.002,"hex":"000002"},
+    {"lat":51,"lon":0.003,"hex":"000003"},
+    {"lat":51,"lon":0.004,"hex":"000004"},
+    {"lat":51.05,"lon":0,"hex":"000005"},
+    {"lat":50.9,"lon":0,"hex":"000006","dbFlags":1}
+  ]})"));
+  Aircraft spread[3]{};
+  assert(parseAircraft(doc["ac"].as<JsonArray>(), spread, 3, Filter{}, 51, 0) == 3);
+  bool got[7]{};
+  for (const Aircraft& a : spread) got[a.hex] = true;
+  assert(got[6] && got[1] && got[5]);
+
   // Units.
   namespace units = ui::units;
   char text[16];

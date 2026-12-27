@@ -36,7 +36,7 @@ srcs=("$here/host_main.cpp"
       "$root/src/ui/radar_range.cpp" "$root/src/ui/status_screens.cpp"
       "$root/src/services/radar_location.cpp" "$root/src/services/adsb_store.cpp"
       "$root/src/data/large_airports_data.cpp" "$root/src/data/aircraft_icons_data.cpp"
-      "$root/src/data/aircraft_types_data.cpp" "$root/src/data/flags_data.cpp" "$root/src/services/route.cpp" "$root/src/services/forecast.cpp"
+      "$root/src/data/aircraft_types_data.cpp" "$root/src/data/flags_data.cpp" "$root/src/data/world_map_data.cpp" "$root/src/services/route.cpp" "$root/src/services/forecast.cpp"
       "$lgfx/lgfx/v1/LGFXBase.cpp" "$lgfx/lgfx/v1/lgfx_fonts.cpp"
       "$lgfx/lgfx/v1/lgfx_v1.cpp" "$lgfx/lgfx/v1/lgfx_v1_platforms.cpp"
       "$lgfx/lgfx/v1/lgfx_v1_panel.cpp")
