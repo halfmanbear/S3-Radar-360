@@ -51,6 +51,7 @@ void handlePage() {
 void handleState() {
   JsonDocument doc;
   doc["version"] = config::kFirmwareVersion;
+  doc["web_update"] = config::kWebFirmwareUpdate;
   doc["ip"] = WiFi.localIP().toString();
   doc["name"] = device::name();
   doc["host"] = device::hostUrl();
@@ -528,7 +529,9 @@ void registerRoutes(WebServer& server) {
   server.on("/api/map", HTTP_POST, handleMapUploadDone, handleMapUploadChunk);
   server.on("/api/map/delete", HTTP_POST, handleMapDelete);
   server.on("/api/restart", HTTP_POST, handleRestart);
-  server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
+  if constexpr (config::kWebFirmwareUpdate) {
+    server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
+  }
 }
 
 bool updateInProgress() {

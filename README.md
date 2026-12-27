@@ -296,6 +296,10 @@ Under **Firmware update**, choose the new `-update.bin` file for your board and 
 
 For more detail, connect over USB and open a serial monitor at 115200 baud.
 
+## GeekMagic Radar 360 RD03
+
+The `rd03` build target is for the GeekMagic board with 16 MB flash, 8 MB PSRAM, and a single function button.
+
 ## Build from source
 
 You need [PlatformIO](https://platformio.org/install/cli). The two boards are separate build targets: `supermini` for the ESP32-C3 and `s3supermini` for the ESP32-S3.

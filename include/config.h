@@ -37,6 +37,28 @@ constexpr unsigned long kWifiReconnectIntervalMs = 15000;
 // --- Board wiring ---
 // BOOT is the on-board button (active LOW). The display pins are picked so the
 // wires sit next to each other on each board's header.
+#if defined(BOARD_GEEKMAGIC_RD03)
+constexpr char kBoardName[] = "GeekMagic Radar 360 RD03";
+constexpr char kWifiResetHint[] = "Hold button 3 sec";
+constexpr gpio_num_t kBootPin = GPIO_NUM_38;  // Function button, independent of IO0
+constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_5;
+constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_12;
+constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_11;
+constexpr int kDisplayPinCs = -1;  // Tied low on the board
+constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_13;
+constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_8;
+constexpr uint8_t kDisplayMountQuarterTurns = 1;
+constexpr float kDisplayMountTrimDeg = 0.0f;
+constexpr bool kDisplayBacklightInvert = true;
+constexpr bool kDisplaySpi3Wire = false;
+constexpr bool kWebFirmwareUpdate = false;
+#else
+constexpr char kWifiResetHint[] = "Hold BOOT 3 sec";
+constexpr uint8_t kDisplayMountQuarterTurns = 0;
+constexpr float kDisplayMountTrimDeg = 0.0f;
+constexpr bool kDisplayBacklightInvert = false;
+constexpr bool kDisplaySpi3Wire = true;
+constexpr bool kWebFirmwareUpdate = true;
 #if CONFIG_IDF_TARGET_ESP32S3
 // ESP32-S3 SuperMini: 3V3, GND, 13, 12, 11, 10, 9, 8 are one row of the header.
 constexpr char kBoardName[] = "ESP32-S3 SuperMini";
@@ -58,6 +80,7 @@ constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_3;  // display SDA
 constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_4;  // display SCL
 /** Backlight (BL / BLK pin), PWM dimmed. Leave unconnected for always-on. */
 constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_5;
+#endif
 #endif
 constexpr unsigned long kBootResetHoldMs = 3000UL;
 /** Ignore BOOT taps shorter than this (debounce). */

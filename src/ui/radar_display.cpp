@@ -1028,16 +1028,18 @@ void presentFrame() {
   if (level < 1) {
     level = 1;
   }
-  tft.startWrite();
+  auto& canvas = displayCanvas();
+  canvas.startWrite();
   for (int band = 0; band < radar::kBandCount; ++band) {
     renderBand(band);
     if (level < 32) {
       dimBand(level);
     }
-    s_band.pushSprite(&tft, 0, band * kBandH);
-    tft.waitDMA();  // the strip buffer is reused for the next band
+    s_band.pushSprite(&canvas, 0, band * kBandH);
+    canvas.waitDMA();  // the strip buffer is reused for the next band
   }
-  tft.endWrite();
+  canvas.endWrite();
+  displayPresent();
 }
 
 }  // namespace

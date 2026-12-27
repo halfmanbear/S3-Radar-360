@@ -48,9 +48,9 @@ struct TextLine {
 };
 
 int lineHeight(UiFont font) {
-  tft.setFont(uiFont(font));
-  tft.setTextSize(1);
-  return tft.fontHeight();
+  displayCanvas().setFont(uiFont(font));
+  displayCanvas().setTextSize(1);
+  return displayCanvas().fontHeight();
 }
 
 /** Largest font, starting from `wanted`, in which `text` fits the round screen. */
@@ -58,8 +58,8 @@ UiFont fitFont(const char* text, UiFont wanted) {
   constexpr int kMaxWidth = 322;
   int f = static_cast<int>(wanted);
   while (f > 0) {
-    tft.setFont(uiFont(static_cast<UiFont>(f)));
-    if (tft.textWidth(text) <= kMaxWidth) {
+    displayCanvas().setFont(uiFont(static_cast<UiFont>(f)));
+    if (displayCanvas().textWidth(text) <= kMaxWidth) {
       break;
     }
     --f;
@@ -69,8 +69,8 @@ UiFont fitFont(const char* text, UiFont wanted) {
 
 /** Vertically centred block of centred lines on a solid background. */
 void drawTextBlock(uint16_t bg, const TextLine* lines, size_t count) {
-  tft.fillScreen(bg);
-  tft.setTextDatum(textdatum_t::middle_center);
+  displayCanvas().fillScreen(bg);
+  displayCanvas().setTextDatum(textdatum_t::middle_center);
 
   int total_h = 0;
   for (size_t i = 0; i < count; ++i) {
@@ -83,25 +83,26 @@ void drawTextBlock(uint16_t bg, const TextLine* lines, size_t count) {
   int y = (config::kDisplayHeight - total_h) / 2;
   for (size_t i = 0; i < count; ++i) {
     const int h = lineHeight(lines[i].font);
-    tft.setTextColor(lines[i].color, bg);
-    tft.drawString(lines[i].text, kCenterX, y + h / 2);
+    displayCanvas().setTextColor(lines[i].color, bg);
+    displayCanvas().drawString(lines[i].text, kCenterX, y + h / 2);
     y += h + kLineGap;
   }
+  displayPresent();
 }
 
 /** SSID on one line; truncate with an ellipsis if wider than the text area. */
 void fitSsidLine() {
   strncpy(s_ssid_line, s_connecting_ssid, sizeof(s_ssid_line) - 1);
   s_ssid_line[sizeof(s_ssid_line) - 1] = '\0';
-  tft.setFont(uiFont(UiFont::kBody22));
-  if (tft.textWidth(s_ssid_line) <= kConnectingTextMaxWidthPx) {
+  displayCanvas().setFont(uiFont(UiFont::kBody22));
+  if (displayCanvas().textWidth(s_ssid_line) <= kConnectingTextMaxWidthPx) {
     return;
   }
   const size_t len = strlen(s_connecting_ssid);
   for (size_t n = len; n > 0; --n) {
     snprintf(s_ssid_line, sizeof(s_ssid_line), "%.*s\xE2\x80\xA6", static_cast<int>(n),
              s_connecting_ssid);
-    if (tft.textWidth(s_ssid_line) <= kConnectingTextMaxWidthPx) {
+    if (displayCanvas().textWidth(s_ssid_line) <= kConnectingTextMaxWidthPx) {
       return;
     }
   }
@@ -123,7 +124,7 @@ void eraseSpinnerDots() {
     if (!s_spinner_dots[i].drawn) {
       continue;
     }
-    tft.fillCircle(s_spinner_dots[i].x, s_spinner_dots[i].y, kSpinnerEraseRadius,
+    displayCanvas().fillCircle(s_spinner_dots[i].x, s_spinner_dots[i].y, kSpinnerEraseRadius,
                    config::kColorBlack);
     s_spinner_dots[i].drawn = false;
   }
@@ -142,12 +143,13 @@ void drawSpinnerDots() {
     const uint16_t color = ui::radar::rgb565(static_cast<uint8_t>(fade / 4),
                                              static_cast<uint8_t>(fade),
                                              static_cast<uint8_t>(fade / 2));
-    tft.fillSmoothCircle(x, y, kSpinnerDotRadius, color);
+    displayCanvas().fillSmoothCircle(x, y, kSpinnerDotRadius, color);
 
     s_spinner_dots[i].x = x;
     s_spinner_dots[i].y = y;
     s_spinner_dots[i].drawn = true;
   }
+  displayPresent();
 }
 
 }  // namespace
@@ -238,7 +240,7 @@ void statusScreenConnectFailed() {
       {"Could not connect", UiFont::kTitle26, fg},
       {"Check Wi-Fi password", UiFont::kBody22, fg},
       {"and signal strength.", UiFont::kBody22, fg},
-      {"Hold BOOT 3 sec", UiFont::kBody22, fg},
+      {config::kWifiResetHint, UiFont::kBody22, fg},
       {"to reset Wi-Fi", UiFont::kBody22, fg},
   };
   drawTextBlock(config::kColorYellow, lines, sizeof(lines) / sizeof(lines[0]));

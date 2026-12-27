@@ -8,6 +8,15 @@
 
 extern LGFX tft;
 
+#ifdef PLANE_RADAR_HOST
+inline lgfx::LovyanGFX& displayCanvas() { return tft; }
+inline void displayPresent() {}
+#else
+/** Draw in logical screen coordinates, then present the complete update. */
+lgfx::LovyanGFX& displayCanvas();
+void displayPresent();
+#endif
+
 void displayInit();
 /** Push brightness / rotation / colour-mode settings to the panel. */
 void displayApplySettings();

@@ -160,7 +160,7 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <h2>Device health</h2>
  <table id="health" style="width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums"></table>
 </div>
-<div class="card">
+<div class="card" id="fwcard" hidden>
  <h2>Firmware update</h2>
  <div style="color:var(--dim)">Installed version: <span id="ver">&hellip;</span></div>
  <div class="acts"><input type="file" id="fwfile" accept=".bin"><button class="pri" id="fwgo">Install update</button></div>
@@ -181,6 +181,7 @@ async function post(o){
   return j;
 }
 function fill(s){
+  $('fwcard').hidden=!s.web_update;
   st=s;
   document.title=s.name;$('title').textContent=s.name;
   $('hostinfo').textContent='Address: '+s.host+(s.port===80?'':':'+s.port);

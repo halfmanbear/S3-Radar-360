@@ -22,7 +22,7 @@ public:
       cfg.pin_mosi = static_cast<int>(config::kDisplayPinMosi);
       cfg.pin_miso = -1;
       cfg.pin_dc = static_cast<int>(config::kDisplayPinDc);
-      cfg.spi_3wire = true;
+      cfg.spi_3wire = config::kDisplaySpi3Wire;
       cfg.use_lock = true;
       cfg.dma_channel = SPI_DMA_CH_AUTO;
       _bus.config(cfg);
@@ -33,13 +33,16 @@ public:
       cfg.pin_bl = static_cast<int>(config::kDisplayPinBl);
       cfg.freq = config::kDisplayPwmFreq;
       cfg.pwm_channel = config::kDisplayPwmChannel;
-      cfg.invert = false;
+      cfg.invert = config::kDisplayBacklightInvert;
       _light.config(cfg);
       _panel.setLight(&_light);
     }
     {
       auto cfg = _panel.config();
       cfg.pin_cs = static_cast<int>(config::kDisplayPinCs);
+      if constexpr (!config::kDisplaySpi3Wire) {
+        cfg.readable = false;
+      }
       cfg.pin_rst = static_cast<int>(config::kDisplayPinRst);
       cfg.panel_width = config::kDisplayWidth;
       cfg.panel_height = config::kDisplayHeight;
