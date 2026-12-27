@@ -92,7 +92,14 @@ constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_4;  // display SCL
 constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_5;
 #endif
 #endif
-constexpr unsigned long kBootResetHoldMs = 3000UL;
+/** Hold the button this long to erase Wi-Fi and settings. */
+constexpr unsigned long kBootResetHoldMs = 20000UL;
+/** Holding this long steps to the next range, without waiting for release. */
+constexpr unsigned long kBootRangeHoldMs = 1500UL;
+/** While still held, step the range again this often. */
+constexpr unsigned long kBootRangeRepeatMs = 1000UL;
+/** A press shorter than this is a tap (select, double-tap, update confirm). */
+constexpr unsigned long kBootTapMaxMs = 700UL;
 /** Ignore BOOT taps shorter than this (debounce). */
 constexpr unsigned long kBootTapMinMs = 40UL;
 

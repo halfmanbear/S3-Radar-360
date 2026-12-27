@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "services/forecast.h"
+#include "services/route.h"
 #include "services/weather_sampling.h"
 #include "weather_roots.h"
 
@@ -271,6 +273,10 @@ void worker(void*) {
     }
     last_mode = request.mode;
     was_online = active;
+    if (request.online) {
+      route::poll();
+      forecast::poll();
+    }
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
   }
 }
@@ -348,7 +354,8 @@ Frame snapshot(View view, Mode mode, uint32_t now) {
       memcpy(s_display, selected->pixels, kPixels * sizeof(*s_display));
       result = {s_display, selected->time,
                 stale(newest->time, time(nullptr), s_failed || newest->time < s_latest,
-                      s_request.online) ? State::Stale : State::Ready};
+                      s_request.online) ? State::Stale : State::Ready,
+                newest->time};
     } else if (s_failed || !s_request.online || time(nullptr) < 1577836800) {
       result.state = State::Unavailable;
     }

@@ -27,12 +27,21 @@ struct View {
 };
 
 struct Frame {
-  Frame(const uint16_t* raster = nullptr, time_t stamp = 0, State status = State::Off)
-      : pixels(raster), time(stamp), state(status) {}
+  Frame(const uint16_t* raster = nullptr, time_t stamp = 0, State status = State::Off,
+        time_t latest = 0)
+      : pixels(raster), time(stamp), state(status), newest(latest ? latest : stamp) {}
   const uint16_t* pixels;
   time_t time;
   State state;
+  time_t newest;  // the newest frame held, for "-40 min"
 };
+
+/** The frame's age label: "Latest", or minutes before the newest ("-40 min"). */
+inline void formatAge(time_t frame, time_t newest, char (&label)[12]) {
+  const long minutes = newest > frame ? static_cast<long>(newest - frame + 30) / 60 : 0;
+  if (minutes <= 0) snprintf(label, sizeof(label), "Latest");
+  else snprintf(label, sizeof(label), "-%ld min", minutes);
+}
 
 // The main loop owns the selected raster until its next call to snapshot().
 void init();

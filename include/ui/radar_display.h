@@ -24,7 +24,10 @@ bool radarDisplayInit();
 /** Compose a fresh frame (grid, runways, aircraft) and send it to the panel. */
 void radarDisplayDraw();
 void radarDisplayAction(uint32_t recognized);
-void radarDisplayAdvanceDetail();
+/** Open the aircraft card on the nearest aircraft, or move it to the next one out. */
+void radarDisplaySelectNext();
+void radarDisplayCloseCard();
+bool radarDisplayCardOpen();
 void radarDisplaySetWeatherPage(bool enabled);
 
 /** Same as radarDisplayDraw(); kept for the periodic redraw call site. */

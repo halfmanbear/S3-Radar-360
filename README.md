@@ -9,7 +9,7 @@ A live aircraft radar for the **[GeekMagic Radar 360 (RD03)](#install-the-firmwa
 S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork moves it to the RD03 and adds:
 
 - RD03 board support: its 16 MB flash layout, 8 MB PSRAM and function button.
-- Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page.
+- Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast and a rain scale.
 - Military, UK police and air ambulance symbols, and adaptive labels for busy skies.
 - An optional radar sweep and a clock.
 - QR codes to join the setup hotspot and to open the web page.
@@ -33,13 +33,14 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 **On the display**
 
 - Sharp 360×360 graphics: smooth fonts and rings, compass ticks, runways of large airports.
-- Aircraft drawn as jet, light-aircraft or helicopter shapes pointing along their heading, coloured by altitude, with a speed line ahead and a trail behind.
+- Aircraft drawn by type — airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter — pointing along their heading, coloured by altitude, with a speed line ahead and a trail behind.
+- An aircraft card: press the button for the nearest aircraft's callsign, registration, full type, altitude, heading, speed, squawk and route with country flags; press again for the next one.
 - Tags with callsign, type and altitude, plus a climb or descent arrow. Tags never overlap: in busy airspace, farther aircraft drop to one line or none.
 - Military aircraft as a gold diamond, UK police (`P`) and air ambulance (`+`) symbols, and a military-only mode.
 - Adaptive labels: in busy skies, callsigns only, with one aircraft's full tag rotating every five seconds.
 - Emergency alerts for squawk 7500, 7600 and 7700: flashing rings, a red squawk line and an `EMERGENCY` badge.
 - A local map under the traffic: coastline, lakes, rivers, borders, motorways, main roads, town names and airfields.
-- Latest rain from RainViewer under the traffic, and a double-tap weather playback page.
+- Latest rain from RainViewer under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast from Open-Meteo and a Light to Heavy rain scale.
 - An optional radar sweep and a clock with a UK timezone preset.
 - Five colour themes and a fully custom palette.
 
@@ -155,7 +156,8 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 |---|---|
 | Centre dot | Your location |
 | Rings | Distance; the label on the right is the distance of the third ring |
-| Aircraft shape | Jet, light aircraft or helicopter, pointing where the nose points |
+| Aircraft shape | The type of aircraft, pointing where the nose points: airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter. Without type data, the shape comes from the feed's size category. |
+| Gold aircraft with a gold ring, and a card | The aircraft on the aircraft card (see [The button](#the-button)) |
 | Aircraft colour | Altitude: orange (low) → yellow → green → cyan → blue → purple (high). The web page shows the full scale. |
 | Gold diamond | Military aircraft flagged by the feed |
 | Blue `P` | Police aircraft |
@@ -183,10 +185,12 @@ The RD03 has a single function button. It is separate from IO0, so pressing it n
 
 | Action | Effect |
 |---|---|
-| Short press | Next range (5 → 10 → 15 → 25 km). The change waits 300 ms in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
+| Short press | Open the aircraft card on the nearest aircraft; each further press moves it to the next aircraft out. The card closes after 15 seconds without a press. On the weather page, it shows or hides the weather cards. The press takes effect 300 ms later, in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
 | Double-tap within 300 ms | Switch between the aircraft radar and weather playback |
-| Hold 0.7 seconds or longer, then release before 3 seconds | On the aircraft radar with adaptive labels in compact mode, show the next aircraft's full tag |
-| Hold 3 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
+| Hold 1.5 seconds | Next range (5 → 10 → 15 → 25 km), and close the card. Keep holding to step on once a second; let go at the range you want. |
+| Hold 20 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
+
+The card shows the callsign and registration, the full type name, altitude with a climb or descent arrow, heading, ground speed, squawk, and the route when [adsbdb](https://www.adsbdb.com/) knows it, with each airport's code, city and country flag. Routes are looked up only for the aircraft on the card.
 
 ## The web page
 
@@ -274,9 +278,11 @@ Under **Screen**:
 - **Clock** is on by default and shows `--:--` until the time is known.
 - **Timezone** is UTC by default, or UK with automatic GMT/BST.
 
-Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone. Double-tap again to return to the aircraft. Both views share the range, so a single tap changes it on either.
+Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone, and says `Latest` on the newest frame or how many minutes older the shown frame is (`-40 min`). Double-tap again to return to the aircraft. Both views share the range, so holding the button changes it on either.
 
-Weather data by [RainViewer](https://www.rainviewer.com/).
+On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F and speeds in mph when **miles** is chosen, otherwise °C and km/h.
+
+Rain radar by [RainViewer](https://www.rainviewer.com/). Conditions and forecast by [Open-Meteo](https://open-meteo.com/).
 
 ### Colour themes
 
@@ -336,12 +342,12 @@ The radar validates the board ID, app length and SHA-256 before selecting the in
 | `Weather unavailable` | The rain frames could not be downloaded. Check the internet connection; the radar tries again by itself. |
 | Location is refused | The message quotes what the radar received. Enter plain decimal numbers, such as `44.2541` and `-121.1500`. |
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
-| Stuck on the **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold the button for 3 seconds and run setup again. |
+| Stuck on the **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold the button for 20 seconds and run setup again. |
 | Setup hotspot appears after a power cut | Your router was probably still starting. When a network is already saved, the hotspot closes after 3 minutes (unless you are using it) and the radar goes back to retrying your network. |
 | Firmware update is refused | Choose the `.pru` package built for `rd03`, and tap the button when prompted |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
 | Screen stays black, with no start-up text at power-up | The display is not responding. Check the firmware was built for `rd03`; reflash over the [P1 header](#the-p1-header) if needed. |
-| Forgot the web port | Hold the button for 3 seconds to reset everything |
+| Forgot the web port | Hold the button for 20 seconds to reset everything |
 
 For more detail, read the [serial log](#serial-log).
 
@@ -385,12 +391,13 @@ Pushing a tag such as `v1.0.0` makes GitHub Actions build every target and attac
 | `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and flash storage |
 | `src/ui/status_screens.cpp` | Setup, QR and status screens |
 | `src/services/weather.cpp` | Rain frame download and playback |
+| `src/services/forecast.cpp`, `route.cpp` | Open-Meteo conditions and forecast, and adsbdb flight routes |
 | `src/services/firmware_update.cpp` | Update check, package checks and installation |
 | `src/services/web_ui.cpp`, `web_page.h` | Web page and its API |
 | `src/services/adsb_client.cpp`, `adsb_store.cpp` | Data feeds, download and parsing |
 | `src/services/radar_location.cpp` | Location and saved locations |
 | `src/services/wifi_setup.cpp` | Wi-Fi setup and web server start-up |
-| `scripts/` | Generators for fonts, aircraft icons and the airport database; update packaging |
+| `scripts/` | Generators for fonts, aircraft icons, the aircraft type table and the airport database; update packaging |
 | `tools/host_preview/`, `tools/host_tests/` | PC preview build and host tests |
 
 ### How it draws
@@ -447,6 +454,8 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 | `C3_HIDE_CLOCK` | Set to hide the clock |
 | `C3_WEATHER_TILES` | Folder of RainViewer tiles saved as raw 256×256 RGBA files named `<zoom>_<x>_<y>.rgba`; without it the rain is a synthetic shower. The preview prints `need tile z/x/y` for any that are missing. |
 | `C3_WEATHER_TIME` | Unix time of that rain frame, for the `Rain HH:MM` label |
+| `C3_FORECAST` | A saved Open-Meteo `/v1/forecast` answer, for the weather cards |
+| `C3_CARD`, `C3_ROUTE` | Press the button this many times before drawing; and a route for every card, such as `GB LHR London\|US JFK New York` |
 
 ### Web API
 
@@ -508,7 +517,8 @@ If red and blue are swapped on a DIY panel, set `kDisplayRgbOrder` to `false` in
 
 - Forked from [C3-Radar](https://github.com/ShadowStacker/C3-Radar) by ShadowStacker, a port of [ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar) by MatixYo.
 - Aircraft data: [adsb.fi](https://opendata.adsb.fi/), [adsb.lol](https://www.adsb.lol/) and [airplanes.live](https://airplanes.live/).
-- Weather data: [RainViewer](https://www.rainviewer.com/).
+- Weather data: [RainViewer](https://www.rainviewer.com/) (rain radar) and [Open-Meteo](https://open-meteo.com/) (conditions and forecast, CC BY 4.0).
+- Flight routes: [adsbdb](https://www.adsbdb.com/). Aircraft type designators: ICAO Doc 8643, via [tar1090-db](https://github.com/wiedehopf/tar1090-db). Country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT).
 - Airport data: [OurAirports](https://ourairports.com/). Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via the Overpass API.
 - Libraries: [LovyanGFX](https://github.com/lovyan03/LovyanGFX), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson).
 

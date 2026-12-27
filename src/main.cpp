@@ -15,6 +15,8 @@
 #include "services/map_store.h"
 #include "services/radar_location.h"
 #include "services/radar_extras.h"
+#include "services/forecast.h"
+#include "services/route.h"
 #include "services/weather.h"
 #include "services/web_ui.h"
 #include "services/wifi_setup.h"
@@ -129,9 +131,10 @@ void redrawAfterAction(uint32_t recognized) {
 
 void applyTap(services::extras::TapAction action) {
   using services::extras::TapAction;
-  if (action != TapAction::Range && action != TapAction::Page) return;
+  if (action != TapAction::Select && action != TapAction::Page) return;
+  if (!g_radar_visible) return;
   const uint32_t recognized = micros();
-  if (action == TapAction::Range) onRangeTap();
+  if (action == TapAction::Select) ui::radarDisplaySelectNext();
   if (action == TapAction::Page) {
     g_weather_page = !g_weather_page;
     ui::radarDisplaySetWeatherPage(g_weather_page);
@@ -140,22 +143,35 @@ void applyTap(services::extras::TapAction action) {
   redrawAfterAction(recognized);
 }
 
+/** Range steps already taken during the current hold. */
+uint32_t g_hold_steps = 0;
+
+/** Step the range to match how long the button has been held. */
+void stepRangeForHold(uint32_t held) {
+  const uint32_t steps = services::extras::holdSteps(held, config::kBootRangeHoldMs,
+                                                     config::kBootRangeRepeatMs);
+  if (steps <= g_hold_steps) return;
+  const uint32_t recognized = micros();
+  if (g_hold_steps == 0) {
+    applyTap(g_taps.tick(millis(), false));  // a tap just before the hold
+    ui::radarDisplayCloseCard();
+  }
+  for (; g_hold_steps < steps; ++g_hold_steps) onRangeTap();
+  redrawAfterAction(recognized);
+}
+
 void handleBootButton() {
   bootButtonPollLongPress();
   uint32_t released = 0;
   uint32_t held = 0;
+  // While held, the range steps on its own: first after 1.5 s, then each second.
+  if (bootButtonHeld(held) && !g_info_screen_until_ms &&
+      !services::web::updateAwaitingTap() && held < config::kBootResetHoldMs) {
+    stepRangeForHold(held);
+  }
   while (bootButtonConsumeTap(released, held)) {
     if (services::web::consumeUpdateTap(released - held, held)) {
       g_taps.pending = false;
-      continue;
-    }
-    if (held >= 700) {
-      applyTap(g_taps.tick(released, false));
-      if (g_radar_visible && !g_weather_page) {
-        const uint32_t recognized = micros();
-        ui::radarDisplayAdvanceDetail();
-        redrawAfterAction(recognized);
-      }
       continue;
     }
     if (g_info_screen_until_ms) {
@@ -164,6 +180,13 @@ void handleBootButton() {
       bootButtonClearTaps();
       return;
     }
+    if (held >= config::kBootRangeHoldMs) {
+      stepRangeForHold(held);  // any step the loop missed before release
+      g_hold_steps = 0;
+      continue;
+    }
+    g_hold_steps = 0;
+    if (held >= config::kBootTapMaxMs) continue;
     applyTap(g_taps.release(released, services::weather::available()));
   }
   applyTap(g_taps.tick(millis(), wifiBootButtonPressed()));
@@ -215,6 +238,8 @@ void setup() {
     statusScreenPortal();
   }
   ui::radar::rangeInit();
+  services::route::init();
+  services::forecast::init();
   services::weather::init();
   // SNTP tracks UTC. The saved POSIX rule controls local formatting.
   configTzTime(services::extras::timezoneRule(services::device::ukTimezone()),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate pre-rotated, anti-aliased aircraft icons for the radar.
 
-The ESP32-C3 has no FPU, so instead of rasterising rotated polygons at run
+Instead of rasterising rotated polygons at run
 time the firmware blits these coverage masks (one per 5 degrees of heading).
 
 Each pixel is one byte: high nibble = dark outline coverage, low nibble =
@@ -65,12 +65,72 @@ HELI = [
     bar(0.36, -0.48, -0.36, 0.24, 0.035),            # main rotor blade
 ]
 
-# name, polygons, length in px
+def box(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def pair(poly):
+    """A polygon on the right and its mirror on the left."""
+    return [poly, [(-x, y) for x, y in reversed(poly)]]
+
+
+WIDE = [mirror([
+    (0.00, -0.50), (0.06, -0.44), (0.085, -0.32), (0.085, -0.10),
+    (0.47, 0.11), (0.47, 0.19), (0.085, 0.10), (0.075, 0.30),
+    (0.22, 0.42), (0.22, 0.48), (0.04, 0.44), (0.00, 0.50),
+])] + pair(box(0.15, -0.13, 0.22, 0.06))
+
+FOUR = [mirror([
+    (0.00, -0.50), (0.06, -0.44), (0.085, -0.32), (0.085, -0.10),
+    (0.47, 0.13), (0.47, 0.20), (0.085, 0.10), (0.075, 0.30),
+    (0.22, 0.42), (0.22, 0.48), (0.04, 0.44), (0.00, 0.50),
+])] + pair(box(0.14, -0.15, 0.20, 0.04)) + pair(box(0.29, -0.06, 0.35, 0.12))
+
+BIZJET = [mirror([
+    (0.00, -0.50), (0.04, -0.42), (0.055, -0.28), (0.055, -0.04),
+    (0.42, 0.12), (0.42, 0.18), (0.055, 0.12), (0.05, 0.40),
+    (0.24, 0.44), (0.24, 0.50), (0.00, 0.50),
+])] + pair(box(0.06, 0.16, 0.13, 0.33))
+
+TURBOPROP = [mirror([
+    (0.00, -0.50), (0.05, -0.45), (0.065, -0.30), (0.065, -0.14),
+    (0.50, -0.12), (0.50, -0.01), (0.065, 0.02), (0.045, 0.36),
+    (0.20, 0.38), (0.20, 0.47), (0.03, 0.47), (0.00, 0.50),
+])] + pair(box(0.15, -0.30, 0.22, 0.06))
+
+FIGHTER = [mirror([
+    (0.00, -0.50), (0.035, -0.38), (0.06, -0.16), (0.08, -0.02),
+    (0.46, 0.24), (0.46, 0.32), (0.10, 0.30), (0.20, 0.44),
+    (0.20, 0.50), (0.04, 0.47), (0.00, 0.50),
+])]
+
+TRANSPORT = [mirror([
+    (0.00, -0.50), (0.07, -0.45), (0.095, -0.32), (0.095, -0.14),
+    (0.48, -0.12), (0.48, -0.02), (0.095, 0.00), (0.08, 0.34),
+    (0.25, 0.37), (0.25, 0.46), (0.05, 0.46), (0.00, 0.50),
+])] + pair(box(0.16, -0.26, 0.22, 0.04)) + pair(box(0.32, -0.24, 0.38, 0.03))
+
+GLIDER = [mirror([
+    (0.00, -0.50), (0.04, -0.42), (0.05, -0.22),
+    (0.78, -0.16), (0.78, -0.10), (0.045, -0.06), (0.025, 0.42),
+    (0.16, 0.42), (0.16, 0.48), (0.02, 0.48), (0.00, 0.50),
+])]
+
+# name, polygons, length in px. The first three are on every board; the rest
+# only where PLANE_RADAR_TYPE_ICONS is set (they take about 300 KB of flash).
 SHAPES = [
-    ("jet", JET, 22.0),
+    ("airliner", JET, 20.0),
     ("light", LIGHT, 18.0),
     ("heli", HELI, 19.0),
+    ("wide-body", WIDE, 22.0),
+    ("four-engine", FOUR, 22.0),
+    ("business jet", BIZJET, 16.0),
+    ("turboprop", TURBOPROP, 19.0),
+    ("fighter", FIGHTER, 18.0),
+    ("transport", TRANSPORT, 21.0),
+    ("glider", GLIDER, 14.0),
 ]
+BASE_SHAPES = 3
 
 
 def render(polys, length_px, heading_deg):
@@ -117,6 +177,8 @@ def main():
     ]
     sheet = Image.new("RGB", (SIZE * 24 * 4, SIZE * 3 * len(SHAPES) * 4), (5, 14, 34))
     for si, (name, polys, length_px) in enumerate(SHAPES):
+        if si == BASE_SHAPES:
+            lines.append("#if PLANE_RADAR_TYPE_ICONS")
         lines.append(f"  {{  // {name}")
         for h in range(HEADINGS):
             fill, outline = render(polys, length_px, h * 360.0 / HEADINGS)
@@ -131,7 +193,7 @@ def main():
                 cell = cell.resize((SIZE * 4, SIZE * 4), Image.NEAREST)
                 sheet.paste(cell, ((h % 24) * SIZE * 4, (si * 3 + h // 24) * SIZE * 4))
         lines.append("  },")
-    lines += ["};", "", "}  // namespace data::aircraft_icons", ""]
+    lines += ["#endif", "};", "", "}  // namespace data::aircraft_icons", ""]
     OUT.write_text("\n".join(lines))
     print(f"{OUT.name}: {len(SHAPES)} shapes x {HEADINGS} headings x {SIZE}x{SIZE}")
     if preview:

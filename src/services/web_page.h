@@ -81,7 +81,7 @@ input[type=file]{max-width:100%;color:var(--dim)}
   <label class="sw"><input type="checkbox" data-k="runways"><span></span></label></div>
  <div class="row"><div>Distances in miles</div>
   <label class="sw"><input type="checkbox" data-k="miles"><span></span></label></div>
- <div class="row"><div>Adaptive labels<small>Hold the radar button for 0.7–3 seconds to advance detail in crowded traffic.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
+ <div class="row"><div>Adaptive labels<small>In crowded traffic, show callsigns and rotate one full label. Press the radar button to open an aircraft card.</small></div><label class="sw"><input type="checkbox" data-k="adaptive"><span></span></label></div>
  <div class="row"><label for="police_ids">Police ICAO addresses or registrations</label><input type="text" id="police_ids" maxlength="192"></div>
  <div class="row"><label for="medical_ids">Medical ICAO addresses or registrations</label><input type="text" id="medical_ids" maxlength="192"></div>
  <div style="font-size:12px;color:var(--dim)">UK police (UKP) and air ambulance (HLE) callsigns are detected automatically. These lists are optional.</div>

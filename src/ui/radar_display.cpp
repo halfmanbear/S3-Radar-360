@@ -1,5 +1,7 @@
 #include "ui/radar_display.h"
 
+#include "services/route.h"
+
 #include <Arduino.h>
 #ifdef RADAR_RETAINED
 #include "ui/retained_display.h"
@@ -12,12 +14,14 @@
 
 #include "config.h"
 #include "data/aircraft_icons.h"
+#include "data/flags.h"
 #include "hardware/display.h"
 #include "hardware/display_font.h"
 #include "services/adsb_client.h"
 #include "services/device_settings.h"
 #include "services/radar_location.h"
 #include "services/radar_extras.h"
+#include "services/forecast.h"
 #include "services/weather.h"
 #include "services/aircraft_class.h"
 #include "ui/adaptive_labels.h"
@@ -236,7 +240,29 @@ constexpr int kDetailY = 98;
 constexpr int kDetailWidth = 224;
 char s_detail[42] = "";
 radar::AdaptiveLabels<services::adsb::kMaxAircraft> s_adaptive;
-unsigned s_detail_steps = 0;
+
+// Aircraft detail card: a press opens it on the nearest aircraft and each
+// further press moves to the next one out. It closes when idle or on a hold.
+constexpr uint32_t kCardIdleMs = 15000;
+constexpr uint16_t kCardGold = radar::rgb565(255, 205, 60);
+constexpr int kCardMaxW = 220;
+constexpr int kCardPad = 8;
+constexpr int kCardGap = 22;  // from the centre mark
+constexpr int kRouteIndent = 14;  // route lines, after the arrow gutter
+constexpr int kFlagGap = 5;       // between a flag and its airport
+struct Card {
+  Rect box;
+  char call[12], reg[17], type[30], alt[16], hdg[10], spd[12], sq[10];
+  char from[30], to[30];  // route ends, such as "LHR London"
+  const uint16_t* from_flag;
+  const uint16_t* to_flag;
+  int8_t climb;
+};
+uint32_t s_card_hex = 0;
+uint32_t s_card_pressed_ms = 0;
+unsigned s_card_steps = 0;
+bool s_card_shown = false;
+Card s_card{};
 struct TagSide {
   uint32_t hex;
   int8_t side;
@@ -522,6 +548,10 @@ bool layoutTag(size_t self, bool detail, bool emergency_fallback = false) {
   item.show_call = ((show & radar::kShowCallsign) || item.show_squawk) && plane.callsign[0];
   item.show_type = detail && (show & radar::kShowType) && plane.type[0];
   item.show_alt = detail && (show & radar::kShowAltitude) && plane.alt[0];
+  if (s_card_shown && plane.hex == s_card_hex && !plane.emergency) {
+    item.has_tag = false;  // the card shows this aircraft's details
+    return true;
+  }
 
   int w = 0;
   int h = 0;
@@ -577,9 +607,484 @@ bool layoutTag(size_t self, bool detail, bool emergency_fallback = false) {
   return !w || item.has_tag;
 }
 
+/** Shorten `text` with an ellipsis until it fits `max_w` pixels. */
+void fitText(char* text, int max_w, UiFont font) {
+  size_t n = strlen(text);
+  if (textWidth(text, font) <= max_w) return;
+  while (n > 1) {
+    text[--n] = '\0';
+    char trial[48];
+    snprintf(trial, sizeof(trial), "%s\u2026", text);
+    if (textWidth(trial, font) <= max_w) {
+      strcpy(text, trial);
+      return;
+    }
+  }
+}
+
+/** Where a route line's text starts, after the arrow gutter and any flag. */
+int routeTextX(const uint16_t* flag) {
+  return kRouteIndent + (flag ? data::flags::kW + kFlagGap : 0);
+}
+
+/** A country flag with a thin dark edge, so white flags stay visible. */
+void drawFlag(const uint16_t* flag, int x, int y) {
+  using data::flags::kH;
+  using data::flags::kW;
+  if (!flag) return;
+  const uint16_t edge = pal().tag_back;
+  for (int fy = -1; fy <= kH; ++fy) {
+    const int ly = y + fy - s_by;
+    if (static_cast<unsigned>(ly) >= static_cast<unsigned>(kBandH)) continue;
+    for (int fx = -1; fx <= kW; ++fx) {
+      const int px = x + fx;
+      if (static_cast<unsigned>(px) >= static_cast<unsigned>(canvas::kW)) continue;
+      const bool inside = fy >= 0 && fy < kH && fx >= 0 && fx < kW;
+      s_px[ly * canvas::kW + px] = swap16(inside ? flag[fy * kW + fx] : edge);
+    }
+  }
+}
+
+void formatCard(const Aircraft& plane, const PlaneItem& item) {
+  Card& c = s_card;
+  c = Card{};
+  snprintf(c.call, sizeof(c.call), "%s", plane.callsign[0] ? plane.callsign : "-");
+  snprintf(c.reg, sizeof(c.reg), "%s", plane.registration);
+#if PLANE_RADAR_TYPE_ICONS
+  snprintf(c.type, sizeof(c.type), "%s", plane.desc[0] ? plane.desc : plane.type);
+#else
+  snprintf(c.type, sizeof(c.type), "%s", plane.type);
+#endif
+  if (plane.alt_ft == services::adsb::kAltGround) {
+    snprintf(c.alt, sizeof(c.alt), "Ground");
+  } else if (plane.alt_ft != services::adsb::kAltUnknown) {
+    const int ft = plane.alt_ft;
+    if (ft >= 1000) snprintf(c.alt, sizeof(c.alt), "%d,%03d ft", ft / 1000, ft % 1000);
+    else snprintf(c.alt, sizeof(c.alt), "%d ft", ft);
+  }
+  c.climb = item.climb;
+  if (plane.gs_knots > 0.5f) {
+    snprintf(c.hdg, sizeof(c.hdg), "HDG %03d", static_cast<int>(lroundf(plane.track_deg)) % 360);
+    snprintf(c.spd, sizeof(c.spd), "%d kt", static_cast<int>(lroundf(plane.gs_knots)));
+  }
+  if (plane.squawk[0]) snprintf(c.sq, sizeof(c.sq), "SQ %s", plane.squawk);
+  services::route::Route route;
+  if (plane.callsign[0] && services::route::lookup(plane.callsign, &route)) {
+    snprintf(c.from, sizeof(c.from), "%s %s", route.from, route.from_city);
+    snprintf(c.to, sizeof(c.to), "%s %s", route.to, route.to_city);
+    c.from_flag = data::flags::find(route.from_country);
+    c.to_flag = data::flags::find(route.to_country);
+  }
+
+  const int lh = fontHeight(kTagFont) + 2;
+  const int max_text = kCardMaxW - 2 * kCardPad;
+  fitText(c.type, max_text, kTagFont);
+  int w = textWidth(c.call, UiFont::kMedium16) + (c.reg[0] ? 10 + textWidth(c.reg, kTagFont) : 0);
+  w = std::max(w, textWidth(c.type, kTagFont));
+  char line[40];
+  snprintf(line, sizeof(line), "%s   %s", c.alt, c.hdg);
+  w = std::max(w, textWidth(line, kTagFont) + (c.climb ? kTagArrowW : 0));
+  snprintf(line, sizeof(line), "%s   %s", c.spd, c.sq);
+  w = std::max(w, textWidth(line, kTagFont));
+  if (c.from[0]) {
+    const int from_x = routeTextX(c.from_flag), to_x = routeTextX(c.to_flag);
+    fitText(c.from, max_text - from_x, kTagFont);
+    fitText(c.to, max_text - to_x, kTagFont);
+    w = std::max({w, from_x + textWidth(c.from, kTagFont), to_x + textWidth(c.to, kTagFont)});
+  }
+  w = std::min(kCardMaxW, w + 2 * kCardPad);
+  const int lines = 1 + (c.type[0] != 0) + ((c.alt[0] || c.hdg[0]) != 0) +
+                    ((c.spd[0] || c.sq[0]) != 0) + (c.from[0] ? 2 : 0);
+  const int h = fontHeight(UiFont::kMedium16) + 2 + (lines - 1) * lh + kCardPad;
+  const int y = item.y < kCy ? kCy + kCardGap : kCy - kCardGap - h;
+  c.box = Rect{static_cast<int16_t>(kCx - w / 2), static_cast<int16_t>(y),
+               static_cast<int16_t>(w), static_cast<int16_t>(h)};
+}
+
+/** Apply pending presses, close an idle card, and mark the card's aircraft. */
+void layoutCard(uint32_t now) {
+  s_card_shown = false;
+  if (s_card_hex && now - s_card_pressed_ms > kCardIdleMs) s_card_hex = 0;
+  size_t order[services::adsb::kMaxAircraft];
+  size_t count = 0;
+  for (size_t i = 0; i < s_item_count; ++i) {
+    if (s_planes[s_items[i].index].hex) order[count++] = i;
+  }
+  std::sort(order, order + count, [](size_t a, size_t b) {
+    const int da = distSqFromCenter(s_items[a].x, s_items[a].y);
+    const int db = distSqFromCenter(s_items[b].x, s_items[b].y);
+    if (da != db) return da < db;
+    return s_planes[s_items[a].index].hex < s_planes[s_items[b].index].hex;
+  });
+  const auto find = [&](uint32_t hex) {
+    for (size_t i = 0; i < count; ++i) {
+      if (s_planes[s_items[order[i]].index].hex == hex) return i;
+    }
+    return count;
+  };
+  for (; s_card_steps && count; --s_card_steps) {
+    const size_t at = s_card_hex ? find(s_card_hex) : count;
+    s_card_hex = s_planes[s_items[order[at < count ? (at + 1) % count : 0]].index].hex;
+    s_card_pressed_ms = now;
+  }
+  s_card_steps = 0;
+  const size_t at = s_card_hex ? find(s_card_hex) : count;
+  if (at == count) {
+    s_card_hex = 0;
+    return;
+  }
+  PlaneItem& item = s_items[order[at]];
+  item.color = kCardGold;
+  services::route::request(s_planes[item.index].callsign);
+  formatCard(s_planes[item.index], item);
+  const Rect& b = s_card.box;
+  addObstacle(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h);
+  s_card_shown = true;
+}
+
+void drawClimbArrow(int x, int y_top, int8_t climb, uint16_t color);
+
+void drawCard() {
+  if (!s_card_shown) return;
+  const Card& c = s_card;
+  const Rect& b = c.box;
+  if (!rowsVisible(b.y - 2, b.y + b.h + 2)) return;
+  blendRect(b.x, b.y, b.w, b.h, pal().tag_back, 28);
+  s_band.drawRoundRect(b.x, b.y - s_by, b.w, b.h, 6, kCardGold);
+  const int x = b.x + kCardPad;
+  int y = b.y + kCardPad / 2;
+  drawText(c.call, x, y, UiFont::kMedium16, kCardGold, textdatum_t::top_left);
+  if (c.reg[0]) {
+    drawText(c.reg, b.x + b.w - kCardPad, y + 2, kTagFont, pal().tag_type, textdatum_t::top_right);
+  }
+  y += fontHeight(UiFont::kMedium16) + 2;
+  const int lh = fontHeight(kTagFont) + 2;
+  if (c.type[0]) {
+    drawText(c.type, x, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+    y += lh;
+  }
+  if (c.alt[0] || c.hdg[0]) {
+    int cx = x;
+    if (c.alt[0]) {
+      drawText(c.alt, cx, y, kTagFont, pal().tag_alt, textdatum_t::top_left);
+      cx += textWidth(c.alt, kTagFont);
+      if (c.climb && rowsVisible(y, y + s_tag_line_h)) {
+        drawClimbArrow(cx + 3, y, c.climb, pal().tag_alt);
+        cx += kTagArrowW;
+      }
+      cx += textWidth("   ", kTagFont);
+    }
+    if (c.hdg[0]) drawText(c.hdg, cx, y, kTagFont, pal().callsign, textdatum_t::top_left);
+    y += lh;
+  }
+  if (c.spd[0] || c.sq[0]) {
+    char line[28];
+    snprintf(line, sizeof(line), "%s%s%s", c.spd, c.spd[0] && c.sq[0] ? "   " : "", c.sq);
+    drawText(line, x, y, kTagFont, pal().callsign, textdatum_t::top_left);
+    y += lh;
+  }
+  if (c.from[0]) {
+    drawFlag(c.from_flag, x + kRouteIndent, y + (lh - data::flags::kH) / 2 - 1);
+    drawText(c.from, x + routeTextX(c.from_flag), y, kTagFont, pal().tag_type,
+             textdatum_t::top_left);
+    y += lh;
+    // Down-right arrow from origin to destination, in the gutter.
+    const int ay = y + lh / 2 - 1;
+    wideLine(x + 2, ay - 6, x + 2, ay, 0.8f, kCardGold);
+    wideLine(x + 2, ay, x + 9, ay, 0.8f, kCardGold);
+    wideLine(x + 9, ay, x + 6, ay - 3, 0.8f, kCardGold);
+    wideLine(x + 9, ay, x + 6, ay + 3, 0.8f, kCardGold);
+    drawFlag(c.to_flag, x + kRouteIndent, y + (lh - data::flags::kH) / 2 - 1);
+    drawText(c.to, x + routeTextX(c.to_flag), y, kTagFont, pal().tag_type,
+             textdatum_t::top_left);
+  }
+}
+
+// ------------------------------------------------------------ weather page
+// Current conditions (left), details (right), a 3-day strip and the rain
+// legend. A press hides or shows the cards; the legend stays.
+bool s_weather_cards = true;
+bool s_forecast_ok = false;
+services::forecast::Data s_forecast{};
+// Between the frame-age pill (y 85) and the range label on the east spoke (y 172).
+constexpr Rect kNowBox{38, 87, 136, 84};
+constexpr Rect kDetailBox{186, 87, 136, 84};
+constexpr Rect kDaysBox{84, 210, 192, 82};
+constexpr int kBoxPad = 7;
+constexpr int kLegendY = 306;
+constexpr uint16_t kSunGold = radar::rgb565(255, 200, 60);
+constexpr uint16_t kMoonPale = radar::rgb565(232, 228, 196);
+constexpr uint16_t kCloudGrey = radar::rgb565(205, 214, 226);
+constexpr uint16_t kStormGrey = radar::rgb565(130, 140, 158);
+constexpr uint16_t kRainBlue = radar::rgb565(92, 182, 255);
+constexpr uint16_t kSnowWhite = radar::rgb565(244, 248, 255);
+constexpr uint16_t kValueWhite = radar::rgb565(244, 249, 252);
+
+int tempValue(float c) {
+  return static_cast<int>(lroundf(radar::useMiles() ? c * 9.0f / 5.0f + 32.0f : c));
+}
+
+/** A small anti-aliased ring, for the degree sign (ring() needs r > 2). */
+void degreeMark(float cx, float cy, float r, float stroke, uint16_t color) {
+  const int reach = static_cast<int>(r + stroke) + 1;
+  for (int y = static_cast<int>(cy) - reach; y <= static_cast<int>(cy) + reach; ++y) {
+    for (int x = static_cast<int>(cx) - reach; x <= static_cast<int>(cx) + reach; ++x) {
+      const float d = sqrtf((x + 0.5f - cx) * (x + 0.5f - cx) + (y + 0.5f - cy) * (y + 0.5f - cy));
+      const float cov = stroke / 2 + 0.5f - fabsf(d - r);
+      if (cov > 0) blendPx(x, y, color, static_cast<uint32_t>(fminf(1.0f, cov) * 32));
+    }
+  }
+}
+
+int degreeWidth(UiFont font) { return fontHeight(font) / 3 + 3; }
+
+/** A number then a drawn degree sign (the fonts are ASCII only). Returns the width. */
+int drawDegrees(int value, int x, int y, UiFont font, uint16_t color, textdatum_t datum) {
+  char num[8];
+  snprintf(num, sizeof(num), "%d", value);
+  const int fh = fontHeight(font);
+  const int tw = textWidth(num, font);
+  const int w = tw + degreeWidth(font);
+  const int left = datum == textdatum_t::top_center ? x - w / 2
+      : datum == textdatum_t::top_right ? x - w : x;
+  drawText(num, left, y, font, color, textdatum_t::top_left);
+  const float r = fh / 9.0f;
+  if (rowsVisible(y, y + fh)) degreeMark(left + tw + 1.5f + r, y + fh * 0.26f, r, fh / 14.0f, color);
+  return w;
+}
+
+void drawCloud(int cx, int cy, float k, uint16_t color) {
+  const auto n = [k](float v) { return static_cast<int>(lroundf(v * k)); };
+  spot(cx - n(6), cy + n(2), n(5) * 16, color);
+  spot(cx + n(1), cy - n(2), n(7) * 16, color);
+  spot(cx + n(7), cy + n(2), n(5) * 16, color);
+  blendRect(cx - n(6), cy + n(2), n(13), n(5) + 1, color, 32);
+}
+
+void drawSun(int cx, int cy, float k) {
+  const int r = static_cast<int>(lroundf(5 * k));
+  spot(cx, cy, r * 16, kSunGold);
+  for (int i = 0; i < 8; ++i) {
+    const float a = i * 45 * kDegToRad;
+    const float c = cosf(a), sn = sinf(a);
+    wideLine(cx + lroundf(c * (r + 2.5f * k)), cy + lroundf(sn * (r + 2.5f * k)),
+             cx + lroundf(c * (r + 5.0f * k)), cy + lroundf(sn * (r + 5.0f * k)),
+             0.6f * k, kSunGold);
+  }
+}
+
+/** A weather icon about 26 * k px wide, centred on (cx, cy). */
+void drawSky(services::forecast::Sky sky, bool day, int cx, int cy, float k) {
+  using services::forecast::Sky;
+  const int top = cy - static_cast<int>(16 * k), bottom = cy + static_cast<int>(16 * k);
+  if (!rowsVisible(top, bottom)) return;
+  const auto n = [k](float v) { return static_cast<int>(lroundf(v * k)); };
+  const int cloud_y = cy - n(3);
+  switch (sky) {
+    case Sky::Clear:
+      if (day) {
+        drawSun(cx, cy, k);
+      } else {
+        spot(cx, cy, n(8) * 16, kMoonPale);
+        spot(cx + n(4), cy - n(3), n(7) * 16, pal().tag_back);
+      }
+      break;
+    case Sky::PartCloud:
+      if (day) drawSun(cx + n(4), cy - n(5), k * 0.8f);
+      else spot(cx + n(5), cy - n(6), n(5) * 16, kMoonPale);
+      drawCloud(cx - n(2), cy + n(2), k * 0.9f, kCloudGrey);
+      break;
+    case Sky::Cloud:
+      drawCloud(cx, cy, k, kCloudGrey);
+      break;
+    case Sky::Fog:
+      for (int i = 0; i < 3; ++i) {
+        const int y = cy - n(6) + i * n(6);
+        wideLine(cx - n(10) + (i & 1) * n(3), y, cx + n(10) - (i & 1) * n(3), y, 1.1f * k, kCloudGrey);
+      }
+      break;
+    case Sky::Drizzle:
+    case Sky::Rain:
+    case Sky::Storm:
+    case Sky::Snow: {
+      drawCloud(cx, cloud_y, k, sky == Sky::Storm ? kStormGrey : kCloudGrey);
+      const int y0 = cloud_y + n(9);
+      if (sky == Sky::Snow) {
+        for (int i = -1; i <= 1; ++i) spot(cx + i * n(6), y0 + n(3) + (i & 1) * n(3), n(2) * 16, kSnowWhite);
+      } else if (sky == Sky::Storm) {
+        wideLine(cx + n(2), y0, cx - n(2), y0 + n(5), 1.0f * k, kSunGold);
+        wideLine(cx - n(2), y0 + n(5), cx + n(2), y0 + n(5), 1.0f * k, kSunGold);
+        wideLine(cx + n(2), y0 + n(5), cx - n(2), y0 + n(10), 1.0f * k, kSunGold);
+      } else {
+        const int len = sky == Sky::Rain ? n(7) : n(4);
+        for (int i = -1; i <= 1; ++i) {
+          if (sky == Sky::Drizzle && i == 0) continue;
+          const int x = cx + i * n(6);
+          wideLine(x + n(2), y0, x + n(2) - len / 2, y0 + len, 0.75f * k, kRainBlue);
+        }
+      }
+      break;
+    }
+  }
+}
+
+void drawBox(const Rect& b) {
+  if (!rowsVisible(b.y - 2, b.y + b.h + 2)) return;
+  blendRect(b.x, b.y, b.w, b.h, pal().tag_back, 27);
+  s_band.drawRoundRect(b.x, b.y - s_by, b.w, b.h, 6, pal().ring_outer);
+}
+
+/** Wind arrow pointing where the wind blows to; `from_deg` is where it comes from. */
+void drawWindArrow(int cx, int cy, int from_deg, uint16_t color) {
+  const float a = (from_deg + 180) * kDegToRad;
+  const float dx = sinf(a), dy = -cosf(a);
+  const int tx = cx + lroundf(dx * 5), ty = cy + lroundf(dy * 5);
+  wideLine(cx - lroundf(dx * 5), cy - lroundf(dy * 5), tx, ty, 0.8f, color);
+  const float b = 2.6f;  // arrowhead, back along the shaft and to each side
+  wideLine(tx, ty, tx - lroundf(dx * 4 + dy * b), ty - lroundf(dy * 4 - dx * b), 0.8f, color);
+  wideLine(tx, ty, tx - lroundf(dx * 4 - dy * b), ty - lroundf(dy * 4 + dx * b), 0.8f, color);
+}
+
+void drawNowBox(const services::forecast::Data& f) {
+  const Rect& b = kNowBox;
+  drawBox(b);
+  const int x = b.x + kBoxPad;
+  drawSky(f.sky, f.is_day, x + 14, b.y + 18, 1.0f);
+  drawDegrees(tempValue(f.temp_c), b.x + b.w - kBoxPad, b.y + 3, UiFont::kTitle26, kValueWhite,
+              textdatum_t::top_right);
+  const int lh = fontHeight(kTagFont) - 1;
+  int y = b.y + 34;
+  const int fw = textWidth("Feels ", kTagFont);
+  drawText("Feels ", x, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+  drawDegrees(tempValue(f.feels_c), x + fw, y, kTagFont, kValueWhite, textdatum_t::top_left);
+  y += lh;
+  char line[24];
+  if (radar::useMiles()) snprintf(line, sizeof(line), "%.2f in", f.precip_mm / 25.4f);
+  else snprintf(line, sizeof(line), "%.1f mm", f.precip_mm);
+  drawText("Rain", x, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+  drawText(line, b.x + b.w - kBoxPad, y, kTagFont, kValueWhite, textdatum_t::top_right);
+  y += lh;
+  if (f.humidity_pct >= 0) {
+    snprintf(line, sizeof(line), "%d%%", f.humidity_pct);
+    drawText("Humidity", x, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+    drawText(line, b.x + b.w - kBoxPad, y, kTagFont, kValueWhite, textdatum_t::top_right);
+  }
+}
+
+void drawDetailBox(const services::forecast::Data& f) {
+  const Rect& b = kDetailBox;
+  drawBox(b);
+  const bool miles = radar::useMiles();
+  const float speed = miles ? 0.621371f : 1.0f;
+  const char* unit = miles ? "mph" : "km/h";
+  const int x = b.x + kBoxPad, right = b.x + b.w - kBoxPad;
+  const int lh = fontHeight(kTagFont) - 1;
+  int y = b.y + 3;
+  char value[24];
+  const auto row = [&](const char* label, const char* text) {
+    drawText(label, x, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+    drawText(text, right, y, kTagFont, kValueWhite, textdatum_t::top_right);
+    y += lh;
+  };
+  static const char* const kPoints[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+  if (f.wind_from_deg >= 0) {
+    // Gusts carries the unit; there is no room for it here beside the arrow.
+    snprintf(value, sizeof(value), "%s %d", kPoints[((f.wind_from_deg + 22) % 360) / 45],
+             static_cast<int>(lroundf(f.wind_kmh * speed)));
+    const int vw = textWidth(value, kTagFont);
+    if (rowsVisible(y, y + lh)) drawWindArrow(right - vw - 9, y + lh / 2, f.wind_from_deg, kValueWhite);
+  } else {
+    snprintf(value, sizeof(value), "%d %s", static_cast<int>(lroundf(f.wind_kmh * speed)), unit);
+  }
+  row("Wind", value);
+  snprintf(value, sizeof(value), "%d %s", static_cast<int>(lroundf(f.gust_kmh * speed)), unit);
+  row("Gusts", value);
+  if (f.cloud_pct >= 0) {
+    snprintf(value, sizeof(value), "%d%%", f.cloud_pct);
+    row("Cloud", value);
+  }
+  if (f.pressure_hpa > 0) {
+    snprintf(value, sizeof(value), "%d", static_cast<int>(lroundf(f.pressure_hpa)));
+    row("Pressure", value);
+  }
+  if (f.visibility_m >= 0) {
+    if (miles) snprintf(value, sizeof(value), "%d mi", static_cast<int>(lroundf(f.visibility_m / 1609.34f)));
+    else if (f.visibility_m < 1000) snprintf(value, sizeof(value), "%d m", static_cast<int>(f.visibility_m));
+    else snprintf(value, sizeof(value), "%d km", static_cast<int>(lroundf(f.visibility_m / 1000)));
+    row("Visibility", value);
+  }
+}
+
+void drawDaysBox(const services::forecast::Data& f) {
+  const Rect& b = kDaysBox;
+  drawBox(b);
+  static const char* const kNames[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  const int col = b.w / services::forecast::kDays;
+  const int lh = fontHeight(kTagFont) + 1;
+  for (int i = 0; i < services::forecast::kDays; ++i) {
+    const auto& d = f.days[i];
+    const int cx = b.x + col * i + col / 2;
+    int y = b.y + 4;
+    drawText(i == 0 ? "Today" : kNames[d.weekday % 7], cx, y, kTagFont, pal().tag_type,
+             textdatum_t::top_center);
+    y += lh;
+    drawSky(d.sky, true, cx, y + 11, 0.75f);
+    y += 24;
+    // High / low: "11° 5°", the low dimmer.
+    char hi[8], lo[8];
+    snprintf(hi, sizeof(hi), "%d", tempValue(d.hi_c));
+    snprintf(lo, sizeof(lo), "%d", tempValue(d.lo_c));
+    const int w = textWidth(hi, kTagFont) + textWidth(lo, kTagFont) + 2 * degreeWidth(kTagFont) + 5;
+    const int left = cx - w / 2;
+    const int lw = drawDegrees(tempValue(d.hi_c), left, y, kTagFont, kValueWhite, textdatum_t::top_left);
+    drawDegrees(tempValue(d.lo_c), left + lw + 5, y, kTagFont, pal().tag_type, textdatum_t::top_left);
+    y += lh;
+    if (d.rain_pct >= 0) {
+      char rain[8];
+      snprintf(rain, sizeof(rain), "%d%%", d.rain_pct);
+      drawText(rain, cx, y, kTagFont, kRainBlue, textdatum_t::top_center);
+    }
+  }
+}
+
+/** "Light [gradient] Heavy": RainViewer's Universal Blue scale, 15 to 60 dBZ. */
+void drawRainLegend() {
+  static const uint16_t kStops[] = {
+      radar::rgb565(0x88, 0xdd, 0xee), radar::rgb565(0x00, 0xa3, 0xe0),
+      radar::rgb565(0x00, 0x77, 0xaa), radar::rgb565(0x00, 0x55, 0x88),
+      radar::rgb565(0xff, 0xee, 0x00), radar::rgb565(0xff, 0xaa, 0x00),
+      radar::rgb565(0xff, 0x44, 0x00), radar::rgb565(0xc1, 0x00, 0x00),
+      radar::rgb565(0xff, 0xaa, 0xff), radar::rgb565(0xff, 0x77, 0xff)};
+  constexpr int kStopCount = sizeof(kStops) / sizeof(kStops[0]);
+  constexpr int kBarW = 96, kBarH = 6, kGap = 6;
+  const int lw = textWidth("Light", kTagFont), hw = textWidth("Heavy", kTagFont);
+  const int left = kCx - (lw + hw + kBarW + 2 * kGap) / 2;
+  const int fh = fontHeight(kTagFont);
+  if (!rowsVisible(kLegendY - fh, kLegendY + fh)) return;
+  blendRect(left - 6, kLegendY - fh / 2 - 1, lw + hw + kBarW + 2 * kGap + 12, fh + 2, pal().tag_back, 22);
+  drawText("Light", left, kLegendY, kTagFont, kValueWhite, textdatum_t::middle_left);
+  const int bx = left + lw + kGap;
+  for (int i = 0; i < kBarW; ++i) {
+    const int pos = i * (kStopCount - 1) * 32 / (kBarW - 1);
+    const int at = std::min(pos / 32, kStopCount - 2);
+    const uint16_t c = mix565(kStops[at], kStops[at + 1], static_cast<uint32_t>(pos - at * 32));
+    blendRect(bx + i, kLegendY - kBarH / 2, 1, kBarH, c, 32);
+  }
+  drawText("Heavy", bx + kBarW + kGap, kLegendY, kTagFont, kValueWhite, textdatum_t::middle_left);
+}
+
+void drawWeatherPage() {
+  drawRainLegend();
+  if (!s_weather_cards || !s_forecast_ok) return;
+  drawNowBox(s_forecast);
+  drawDetailBox(s_forecast);
+  drawDaysBox(s_forecast);
+}
+
 void layoutAircraftLabels(uint32_t now) {
   s_detail[0] = 0;
   if (s_weather_page) return;
+  layoutCard(now);
   const bool adaptive = radar::adaptiveLabels();
   bool fits = true;
   size_t emergencies = 0;
@@ -626,10 +1131,8 @@ void layoutAircraftLabels(uint32_t now) {
     });
     uint32_t nearest[services::adsb::kMaxAircraft];
     for (size_t i = 0; i < count; ++i) nearest[i] = s_planes[s_items[eligible[i]].index].hex;
-    uint32_t selected = s_adaptive.select(nearest, count, now, s_detail_steps != 0);
-    for (unsigned step = 1; step < s_detail_steps; ++step) {
-      selected = s_adaptive.select(nearest, count, now, true);
-    }
+    // While the card is open it shows the details, so no tag rotates.
+    const uint32_t selected = s_card_shown ? 0 : s_adaptive.select(nearest, count, now, false);
     size_t selected_item = s_item_count;
     for (size_t i = 0; i < s_item_count; ++i) {
       if (selected && s_planes[s_items[i].index].hex == selected) {
@@ -655,7 +1158,6 @@ void layoutAircraftLabels(uint32_t now) {
       }
     }
   }
-  s_detail_steps = 0;
   s_tag_side_count = 0;
   for (size_t i = 0; i < s_item_count; ++i) {
     const Aircraft& plane = s_planes[s_items[i].index];
@@ -810,12 +1312,17 @@ void prepareExtras(const Projection& projection, uint32_t now) {
     snprintf(s_weather_label, sizeof(s_weather_label), "Weather unavailable");
   } else if (s_weather_page && s_weather.time) {
     char frame_clock[6];
+    char age[12];
     services::extras::formatTime(s_weather.time, frame_clock);
-    snprintf(s_weather_label, sizeof(s_weather_label), "Rain %s%s", frame_clock,
+    formatAge(s_weather.time, s_weather.newest, age);
+    snprintf(s_weather_label, sizeof(s_weather_label), "Rain %s  %s%s", frame_clock, age,
              s_weather.state == State::Stale ? "  stale" : "");
   } else if (s_weather.state == State::Stale) {
     snprintf(s_weather_label, sizeof(s_weather_label), "Weather stale");
   }
+
+  if (mode != Mode::Off) services::forecast::request(projection.center_lat, projection.center_lon);
+  s_forecast_ok = s_weather_page && services::forecast::snapshot(&s_forecast);
 
   s_sweep_visible = !s_weather_page && services::device::showSweep();
   if (s_sweep_visible) {
@@ -1262,7 +1769,9 @@ void drawSymbols() {
                kTagFont, police ? radar::rgb565(45, 130, 255) : radar::rgb565(0, 175, 155),
                textdatum_t::middle_center);
     }
-    if (item.selected && !plane.emergency) {
+    if (s_card_shown && plane.hex == s_card_hex && !plane.emergency) {
+      ring(item.x, item.y, radar::kAircraftHalfPx + 7, 14, kCardGold);
+    } else if (item.selected && !plane.emergency) {
       ring(item.x, item.y, radar::kAircraftHalfPx + 7, 14, pal().callsign);
     }
   }
@@ -1338,6 +1847,8 @@ void renderBand(int band) {
   drawSymbols();
   drawTags();
   if (s_detail[0]) drawPill(s_detail, kCx, kDetailY, pal().tag_back, pal().callsign);
+  if (s_weather_page) drawWeatherPage();
+  else drawCard();
 }
 
 /**
@@ -1435,12 +1946,21 @@ void radarDisplayHidden() {
   invalidateDisplay();
 }
 
-void radarDisplayAdvanceDetail() {
-  if (!s_weather_page && s_adaptive.compact()) ++s_detail_steps;
+void radarDisplaySelectNext() {
+  if (s_weather_page) s_weather_cards = !s_weather_cards;
+  else ++s_card_steps;
 }
+
+void radarDisplayCloseCard() {
+  s_card_hex = 0;
+  s_card_steps = 0;
+}
+
+bool radarDisplayCardOpen() { return s_card_hex != 0; }
 
 void radarDisplaySetWeatherPage(bool enabled) {
   if (enabled != s_weather_page) invalidateDisplay();
+  if (enabled) radarDisplayCloseCard();
   s_weather_page = enabled;
 }
 

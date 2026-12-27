@@ -19,3 +19,5 @@ bool bootButtonConsumeTap(uint32_t& released, uint32_t& held);
 void bootButtonClearTaps();
 /** Call each loop iteration; triggers WiFi reset on long hold. */
 void bootButtonPollLongPress();
+/** True while the button is down; `held` is how long, so far. */
+bool bootButtonHeld(uint32_t& held);

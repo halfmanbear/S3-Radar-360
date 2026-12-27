@@ -11,22 +11,28 @@ using namespace services::weather;
 
 int main() {
   Taps taps;
-  assert(taps.release(100, false) == TapAction::Range);
+  assert(taps.release(100, false) == TapAction::Select);
   assert(taps.release(200, true) == TapAction::None);
   assert(taps.tick(500, false) == TapAction::None);
-  assert(taps.tick(501, false) == TapAction::Range);
+  assert(taps.tick(501, false) == TapAction::Select);
   assert(taps.release(800, true) == TapAction::None);
   assert(taps.release(1100, true) == TapAction::Page);
   assert(taps.tick(1401, false) == TapAction::None);
   assert(taps.release(1500, true) == TapAction::None);
-  assert(taps.release(1801, true) == TapAction::Range);
+  assert(taps.release(1801, true) == TapAction::Select);
   assert(taps.tick(2500, true) == TapAction::None);
-  assert(taps.tick(2500, false) == TapAction::Range);
+  assert(taps.tick(2500, false) == TapAction::Select);
   assert(taps.release(UINT32_MAX - 10, true) == TapAction::None);
   assert(taps.release(80, true) == TapAction::Page);
-  assert(!services::extras::shortPress(39, 40, 3000));
-  assert(services::extras::shortPress(40, 40, 3000));
-  assert(!services::extras::shortPress(3000, 40, 3000));
+  assert(!services::extras::shortPress(39, 40, 6000));
+  assert(services::extras::shortPress(40, 40, 6000));
+  assert(services::extras::shortPress(1500, 40, 6000));
+  assert(!services::extras::shortPress(6000, 40, 6000));
+  assert(services::extras::holdSteps(1499, 1500, 1000) == 0);
+  assert(services::extras::holdSteps(1500, 1500, 1000) == 1);
+  assert(services::extras::holdSteps(2499, 1500, 1000) == 1);
+  assert(services::extras::holdSteps(2500, 1500, 1000) == 2);
+  assert(services::extras::holdSteps(19999, 1500, 1000) == 19);
 
   constexpr time_t newest = 1798384800;
   constexpr char path[] = "/v2/radar/96efa604e2a6";

@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "data/aircraft_icons.h"
+#include "data/aircraft_types.h"
 
 namespace services::adsb {
 
@@ -152,19 +153,32 @@ uint32_t parseHex(const JsonObject& plane, bool& non_icao) {
   return static_cast<uint32_t>(strtoul(s, nullptr, 16));
 }
 
-uint8_t pickShape(const JsonObject& plane) {
+/** Shape from the ADS-B emitter category alone. */
+uint8_t shapeFromCategory(const JsonObject& plane) {
+  namespace icons = data::aircraft_icons;
   if (!plane["category"].is<const char*>()) {
-    return data::aircraft_icons::kShapeJet;
+    return icons::kShapeJet;
   }
   const char* c = plane["category"].as<const char*>();
   if (strcmp(c, "A7") == 0) {
-    return data::aircraft_icons::kShapeHeli;
+    return icons::kShapeHeli;
   }
+#if PLANE_RADAR_TYPE_ICONS
+  if (strcmp(c, "B1") == 0) return icons::kShapeGlider;
+  if (strcmp(c, "A5") == 0) return icons::kShapeWide;  // heavy, > 300000 lb
+#endif
   // A1 = light (< 15500 lb), B1 = glider, B4 = ultralight.
   if (strcmp(c, "A1") == 0 || strcmp(c, "B1") == 0 || strcmp(c, "B4") == 0) {
-    return data::aircraft_icons::kShapeLight;
+    return icons::kShapeLight;
   }
-  return data::aircraft_icons::kShapeJet;
+  return icons::kShapeJet;
+}
+
+/** Shape from the ICAO type designator where known, else the emitter category. */
+uint8_t pickShape(const JsonObject& plane) {
+  const uint8_t fallback = shapeFromCategory(plane);
+  const char* type = plane["t"] | "";
+  return data::aircraft_types::shapeForType(type, fallback);
 }
 
 void fillAltitude(Aircraft* ac, const JsonObject& plane) {
@@ -215,6 +229,10 @@ void fillTagFields(Aircraft* ac, const JsonObject& plane) {
   }
 
   copyJsonStringTrimmed(plane, "t", ac->type, sizeof(ac->type));
+  copyJsonStringTrimmed(plane, "squawk", ac->squawk, sizeof(ac->squawk));
+#if PLANE_RADAR_TYPE_ICONS
+  copyJsonStringTrimmed(plane, "desc", ac->desc, sizeof(ac->desc));
+#endif
   formatAltitudeTag(plane, ac->alt, sizeof(ac->alt));
 }
 
@@ -305,6 +323,9 @@ void buildFilter(JsonDocument& filter) {
         "emergency"}) {
     f[key] = true;
   }
+#if PLANE_RADAR_TYPE_ICONS
+  f["desc"] = true;
+#endif
 }
 
 size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,

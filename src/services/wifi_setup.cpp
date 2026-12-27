@@ -518,6 +518,14 @@ void bootButtonClearTaps() {
   portEXIT_CRITICAL(&s_boot_mux);
 }
 
+bool bootButtonHeld(uint32_t& held) {
+  portENTER_CRITICAL(&s_boot_mux);
+  const bool down = s_boot_is_down;
+  held = down ? uint32_t(millis() - s_boot_down_ms) : 0;
+  portEXIT_CRITICAL(&s_boot_mux);
+  return down;
+}
+
 void bootButtonPollLongPress() {
   portENTER_CRITICAL(&s_boot_mux);
   const bool reset = s_reset_pending ||

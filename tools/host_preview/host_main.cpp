@@ -256,6 +256,9 @@ int main(int argc, char** argv) {
   if (const char* extra = std::getenv("C3_ADD_MS")) {
     s_now += static_cast<unsigned long>(std::atol(extra));  // e.g. to catch a blink phase
   }
+  if (const char* presses = std::getenv("C3_CARD")) {
+    for (int n = std::atoi(presses); n > 0; --n) ui::radarDisplaySelectNext();
+  }
   ui::radarDisplayDraw();
   savePanel(out_dir + "/radar.bmp");
   if (std::getenv("C3_CHECK_STATIC")) {
