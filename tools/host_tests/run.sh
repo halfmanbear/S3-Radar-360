@@ -18,3 +18,5 @@ c++ -std=c++17 -Iinclude tools/host_tests/radar_extras.cpp -o "$tmp/radar_extras
 "$tmp/radar_extras"
 c++ -std=c++17 -Iinclude tools/host_tests/adaptive_updates.cpp -o "$tmp/adaptive_updates"
 "$tmp/adaptive_updates"
+c++ -std=c++17 -DPLANE_RADAR_HOST -Iinclude -Itools/host_preview tools/host_tests/polish.cpp -o "$tmp/polish"
+"$tmp/polish"

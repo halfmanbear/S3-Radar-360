@@ -167,6 +167,16 @@ unsigned long fetchIntervalMs() {
   return config::kAdsbFetchIntervalMs;
 }
 
+unsigned long staleMs() {
+  return config::kAdsbStaleMs + 2 * (fetchIntervalMs() - config::kAdsbFetchIntervalMs);
+}
+
+unsigned long overdueMs() {
+  // Interval, plus the request timeout (20 s from 50 km, else 6 s), plus slack.
+  const bool wide = rangeCurrent().outer_km > 40.0f;
+  return fetchIntervalMs() + (wide ? 24000UL : 10000UL);
+}
+
 bool useMiles() { return s_use_miles; }
 
 bool showRunways() { return s_show_runways; }

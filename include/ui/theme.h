@@ -38,6 +38,8 @@ constexpr size_t kPresetCount = 5;
 extern const ThemeSpec kPresets[kPresetCount];
 /** Theme id of the user's own colours. */
 constexpr uint8_t kCustomId = 255;
+/** The light preset that the automatic day theme switches to. */
+constexpr uint8_t kDaylightId = 4;
 
 /** Ready-to-draw RGB565 colours derived from the active theme. */
 struct Palette {
@@ -74,6 +76,16 @@ bool select(uint8_t id);
 /** The user's custom colours (starts as a copy of the default theme). */
 const ThemeSpec& custom();
 void setCustom(const uint32_t rgb[kSlotCount], bool altitude_colors);
+/**
+ * Automatic day theme: while on, Daylight is drawn between sunrise and sunset
+ * and the chosen theme at night. current() stays the chosen theme.
+ */
+bool autoDaylight();
+void setAutoDaylight(bool enabled);
+/** Tell the theme whether the sun is up. Returns true if the colours changed. */
+bool setDaytime(bool is_day);
+/** Daylight is being drawn because of the automatic day theme. */
+bool daylightActive();
 /** Back to Night navy with the custom palette cleared (BOOT long-press reset). */
 void reset();
 

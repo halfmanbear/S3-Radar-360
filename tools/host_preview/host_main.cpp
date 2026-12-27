@@ -140,7 +140,9 @@ Frame snapshot(View view, Mode mode, uint32_t) {
             return {nullptr, 0, State::Unavailable};
           }
           const auto* p = reinterpret_cast<const uint8_t*>(tile.data()) + ((sy % kTile) * kTile + sx % kTile) * 4;
-          if (p[3] >= 32) v = std::max<uint16_t>(1, ui::radar::rgb565(p[0], p[1], p[2]));
+          uint8_t r = p[0], g = p[1], b = p[2];
+          recolourPrecip(r, g, b);  // as the firmware's tile decoder does
+          if (p[3] >= 32) v = std::max<uint16_t>(1, ui::radar::rgb565(r, g, b));
         }
         pixels[y * kSide + x] = v;
       }

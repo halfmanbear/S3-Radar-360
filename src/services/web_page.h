@@ -128,6 +128,8 @@ input[type=file]{max-width:100%;color:var(--dim)}
 <div class="card">
  <h2>Colours</h2>
  <div class="row"><label for="theme">Theme</label><select id="theme"></select></div>
+ <div class="row"><div>Daylight theme by day<small>Daylight from sunrise to sunset here, the theme above at night</small></div>
+  <label class="sw"><input type="checkbox" data-k="auto_day"><span></span></label></div>
  <div id="custom" style="display:none">
   <div class="row"><div>Colour aircraft by altitude<small>Off: all aircraft use the Aircraft colour</small></div>
    <label class="sw"><input type="checkbox" id="calt"><span></span></label></div>
@@ -172,6 +174,11 @@ input[type=file]{max-width:100%;color:var(--dim)}
   <input type="number" id="port" min="1" max="65535"></div>
  <div class="acts"><button class="pri" id="savename">Save name</button><button class="pri" id="saveport">Change port</button>
   <a class="btn" href="/wifi">Wi-Fi setup</a><a class="btn" href="/info">Device info</a></div>
+ <div class="row"><div><label for="bssid">Backup Wi-Fi network</label><small id="binfo">Joined when the main network cannot be reached</small></div>
+  <input type="text" id="bssid" maxlength="32" autocomplete="off"></div>
+ <div class="row"><label for="bpass">Backup password</label>
+  <input type="password" id="bpass" maxlength="64" autocomplete="new-password"></div>
+ <div class="acts"><button class="pri" id="savebackup">Save backup</button><button id="clearbackup">Remove backup</button></div>
  <div id="note"></div>
 </div>
 <div class="card">
@@ -204,6 +211,8 @@ function fill(s){
   st=s;
   document.title=s.name;$('title').textContent=s.name;
   $('hostinfo').textContent='Address: '+s.host+(s.port===80?'':':'+s.port);
+  if(!dirty.has('bssid')&&document.activeElement!==$('bssid'))$('bssid').value=s.backup_ssid;
+  $('binfo').textContent=s.backup_ssid?'Saved: '+s.backup_ssid+'. Joined when the main network cannot be reached':'Joined when the main network cannot be reached';
   document.querySelectorAll('input[data-bit]').forEach(c=>c.checked=!!(s.map_layers&+c.dataset.bit));
   $('ver').textContent=s.version;fillTheme(s);
   for(const k of ['police_ids','medical_ids']) if(document.activeElement!==$(k)) $(k).value=s[k];
@@ -338,7 +347,7 @@ $('rotation').onchange=e=>post({rotation:e.target.value});
 // Boxes the user has typed in but not saved yet: the 5-second refresh must
 // not overwrite them.
 const dirty=new Set();
-for(const k of['lat','lon','port','name'])$(k).addEventListener('input',()=>dirty.add(k));
+for(const k of['lat','lon','port','name','bssid'])$(k).addEventListener('input',()=>dirty.add(k));
 function locnote(t,err){const n=$('locnote');n.textContent=t;n.style.color=err?'var(--warn)':'var(--acc)'}
 async function setLocation(o,msg){
   const j=await post(o);
@@ -418,6 +427,16 @@ $('saveport').onclick=async()=>{
   const j=await post({port:p});
   if(j.ok)dirty.delete('port');
   if(j.ok)follow(j,'Web server is restarting on port '+p+'\u2026');
+};
+$('savebackup').onclick=async()=>{
+  const ssid=$('bssid').value.trim();
+  if(!ssid){note('Enter the backup network name',true);return}
+  const j=await post({backup_ssid:ssid,backup_pass:$('bpass').value});
+  if(j.ok){$('bpass').value='';dirty.delete('bssid');note('Backup network saved');load()}
+};
+$('clearbackup').onclick=async()=>{
+  const j=await post({backup_ssid:'',backup_pass:''});
+  if(j.ok){$('bssid').value='';$('bpass').value='';dirty.delete('bssid');note('Backup network removed');load()}
 };
 $('savename').onclick=async()=>{
   const j=await post({name:$('name').value});

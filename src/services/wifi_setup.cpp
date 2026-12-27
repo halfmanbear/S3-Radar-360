@@ -80,6 +80,17 @@ namespace {
 /** Separate from planeradar prefs (rangeInit) to avoid NVS handle conflicts. */
 constexpr char kWifiPrefsNamespace[] = "wifi";
 constexpr char kPrefsForcePortalKey[] = "portal";
+constexpr char kPrefsBackupSsidKey[] = "b_ssid";
+constexpr char kPrefsBackupPassKey[] = "b_pass";
+constexpr size_t kSsidMax = 32;
+constexpr size_t kPassMax = 64;
+char s_backup_ssid[kSsidMax + 1] = {};
+bool s_backup_loaded = false;
+// The saved network, captured before the backup is tried: joining the backup
+// is not persisted, so the radio's own config then names the backup instead.
+char s_primary_ssid[kSsidMax + 1] = {};
+char s_primary_pass[kPassMax + 1] = {};
+bool s_primary_cached = false;
 
 bool s_force_config_portal = false;
 WiFiManager s_wm;
@@ -250,9 +261,33 @@ void eraseWifiCredentials() {
   delay(100);
 }
 
+void clearBackupNetwork() {
+  Preferences prefs;
+  if (prefs.begin(kWifiPrefsNamespace, false)) {
+    prefs.remove(kPrefsBackupSsidKey);
+    prefs.remove(kPrefsBackupPassKey);
+    prefs.end();
+  }
+  s_backup_ssid[0] = '\0';
+  s_backup_loaded = true;
+}
+
+void loadBackupSsid() {
+  if (s_backup_loaded) return;
+  s_backup_loaded = true;
+  Preferences prefs;
+  if (prefs.begin(kWifiPrefsNamespace, true)) {
+    if (prefs.isKey(kPrefsBackupSsidKey)) {
+      prefs.getString(kPrefsBackupSsidKey, s_backup_ssid, sizeof(s_backup_ssid));
+    }
+    prefs.end();
+  }
+}
+
 void resetWifiCredentials() {
   markForceConfigPortal();
   eraseWifiCredentials();
+  clearBackupNetwork();
   services::location::clear();
   ui::radar::unitsReset();
   services::device::reset();
@@ -436,18 +471,37 @@ bool connectSavedNetwork(bool show_ui) {
   // ESP-IDF stores the SSID in a fixed 32-byte field. A maximum-length
   // SSID has no room for a trailing NUL, so copy it to a larger buffer
   // and explicitly terminate it before constructing an Arduino String.
-  char ssid_buf[sizeof(conf.sta.ssid) + 1] = {};
-  memcpy(ssid_buf, conf.sta.ssid, sizeof(conf.sta.ssid));
-  ssid_buf[sizeof(conf.sta.ssid)] = '\0';
+  if (!s_primary_cached) {
+    static_assert(sizeof(conf.sta.ssid) == kSsidMax && sizeof(conf.sta.password) == kPassMax,
+                  "wifi_config_t field sizes");
+    memcpy(s_primary_ssid, conf.sta.ssid, kSsidMax);
+    s_primary_ssid[kSsidMax] = '\0';
+    memcpy(s_primary_pass, conf.sta.password, kPassMax);
+    s_primary_pass[kPassMax] = '\0';
+    s_primary_cached = true;
+  }
 
-  char pass_buf[sizeof(conf.sta.password) + 1] = {};
-  memcpy(pass_buf, conf.sta.password, sizeof(conf.sta.password));
-  pass_buf[sizeof(conf.sta.password)] = '\0';
+  if (tryConnectWithUi(String(s_primary_ssid), String(s_primary_pass), show_ui)) {
+    return true;
+  }
 
-  const String ssid(ssid_buf);
-  const String pass(pass_buf);
-
-  return tryConnectWithUi(ssid, pass, show_ui);
+  loadBackupSsid();
+  if (s_backup_ssid[0] == '\0' || strcmp(s_backup_ssid, s_primary_ssid) == 0) {
+    return false;
+  }
+  char backup_pass[kPassMax + 1] = {};
+  Preferences prefs;
+  if (prefs.begin(kWifiPrefsNamespace, true)) {
+    if (prefs.isKey(kPrefsBackupPassKey)) {
+      prefs.getString(kPrefsBackupPassKey, backup_pass, sizeof(backup_pass));
+    }
+    prefs.end();
+  }
+  Serial.printf("Saved WiFi failed - trying backup network %s\n", s_backup_ssid);
+  WiFi.persistent(false);  // keep the saved network as the one to try first
+  const bool ok = tryConnectWithUi(String(s_backup_ssid), String(backup_pass), show_ui);
+  WiFi.persistent(true);   // the core's default
+  return ok;
 }
 
 bool openConfigPortal() {
@@ -469,6 +523,7 @@ bool openConfigPortal() {
   s_wm.startConfigPortal(services::device::setupApName());
   if (s_wm.getConfigPortalActive() && s_wm.server &&
       WiFi.softAPIP() != IPAddress(0, 0, 0, 0)) services::update::confirmBoot();
+  s_primary_cached = false;  // the portal may save a different network
   while (s_wm.getConfigPortalActive()) {
     bootButtonPollLongPress();
     if (s_wm.process()) {
@@ -492,6 +547,28 @@ bool wifiShowsSetupScreenOnBoot() {
   const bool pending = prefs.getBool(kPrefsForcePortalKey, false);
   prefs.end();
   return pending;
+}
+
+bool wifiSetBackup(const char* ssid, const char* pass) {
+  if (!ssid || !pass || strlen(ssid) > kSsidMax || strlen(pass) > kPassMax) return false;
+  if (ssid[0] == '\0') {
+    clearBackupNetwork();
+    return true;
+  }
+  Preferences prefs;
+  if (!prefs.begin(kWifiPrefsNamespace, false)) return false;
+  prefs.putString(kPrefsBackupSsidKey, ssid);
+  prefs.putString(kPrefsBackupPassKey, pass);
+  prefs.end();
+  strncpy(s_backup_ssid, ssid, kSsidMax);
+  s_backup_ssid[kSsidMax] = '\0';
+  s_backup_loaded = true;
+  return true;
+}
+
+const char* wifiBackupSsid() {
+  loadBackupSsid();
+  return s_backup_ssid;
 }
 
 bool wifiBootButtonPressed() {

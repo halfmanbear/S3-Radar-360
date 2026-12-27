@@ -35,6 +35,8 @@ void radarDisplayRefreshAircraft();
 
 /** A short notice shown as the badge, ahead of everything else (nullptr = none). */
 void radarDisplaySetNotice(const char* text);
+/** Wi-Fi state, for the OFFLINE badge. */
+void radarDisplaySetOnline(bool online);
 
 /** Tell the renderer a status screen replaced the radar (stops the web mirror). */
 void radarDisplayHidden();

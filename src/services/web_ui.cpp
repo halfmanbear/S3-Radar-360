@@ -93,6 +93,7 @@ void handleState() {
   doc["web_update"] = update::available();
   doc["ip"] = WiFi.localIP().toString();
   doc["name"] = device::name();
+  doc["backup_ssid"] = wifiBackupSsid();
   doc["host"] = device::hostUrl();
   doc["port"] = device::httpPort();
   doc["lat"] = serialized(String(location::lat(), 6));
@@ -156,6 +157,8 @@ void handleState() {
     o["map"] = mapstore::hasMapNear(pl.lat, pl.lon);
   }
   doc["theme"] = ui::theme::current();
+  doc["auto_day"] = ui::theme::autoDaylight();
+  doc["day_active"] = ui::theme::daylightActive();
   JsonArray themes = doc["themes"].to<JsonArray>();
   const auto addTheme = [&themes](const ui::theme::ThemeSpec& spec, uint8_t id) {
     JsonObject t = themes.add<JsonObject>();
@@ -390,6 +393,7 @@ void handleSettings() {
       return;
     }
   }
+  if (srv.hasArg("auto_day")) ui::theme::setAutoDaylight(argBool("auto_day"));
   if (srv.hasArg("adaptive")) ui::radar::setAdaptiveLabels(argBool("adaptive"));
   for (bool police : {true, false}) {
     const char* key = police ? "police_ids" : "medical_ids";
@@ -403,6 +407,12 @@ void handleSettings() {
   }
   if (srv.hasArg("map_layers")) {
     ui::radar::setMapLayers(static_cast<uint8_t>(srv.arg("map_layers").toInt()));
+  }
+  if (srv.hasArg("backup_ssid")) {
+    if (!wifiSetBackup(srv.arg("backup_ssid").c_str(), srv.arg("backup_pass").c_str())) {
+      sendResult(false, "Network names are up to 32 characters and passwords up to 64");
+      return;
+    }
   }
   if (srv.hasArg("name")) {
     const String before = device::hostname();

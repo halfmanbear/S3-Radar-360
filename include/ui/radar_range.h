@@ -71,6 +71,11 @@ float fetchRadiusKm();
  * so they are fetched less often; aircraft move smoothly in between anyway.
  */
 unsigned long fetchIntervalMs();
+/** Age after which the aircraft list is too old to draw; longer on the wide
+ *  ranges, whose refreshes are further apart. */
+unsigned long staleMs();
+/** Age after which a refresh is overdue (the badge then says CACHED). */
+unsigned long overdueMs();
 
 bool useMiles();
 bool showRunways();

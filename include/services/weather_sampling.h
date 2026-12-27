@@ -20,6 +20,24 @@ struct Sampling {
   int zoom;
 };
 
+/**
+ * RainViewer "Universal Blue" tiles with the snow mask: snow comes in its own
+ * blues (B = 255, R < G) and is redrawn lavender (light) to violet (heavy);
+ * cores of 55 dBZ and up (pink and white, R = B = 255) turn magenta, to read
+ * as hail. Rain keeps its colours.
+ */
+inline void recolourPrecip(uint8_t& r, uint8_t& g, uint8_t& b) {
+  if (b != 255) return;
+  if (r < g) {
+    const int t = 255 - g;
+    r = static_cast<uint8_t>(235 - t / 2);
+    g = static_cast<uint8_t>(220 - t / 2 - t / 4);
+    b = static_cast<uint8_t>(255 - t / 4);
+  } else if (r == 255) {
+    g = static_cast<uint8_t>(g / 4);
+  }
+}
+
 inline bool project(View view, Sampling& sample) {
   // Invert the renderer's local, cosine-scaled projection before Mercator.
   if (fabs(view.lat) > kMercatorLimit) return false;

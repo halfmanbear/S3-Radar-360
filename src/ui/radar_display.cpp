@@ -27,6 +27,7 @@
 #include "ui/adaptive_labels.h"
 #include "ui/map_layer.h"
 #include "ui/radar_range.h"
+#include "ui/radar_status.h"
 #include "ui/units.h"
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
@@ -226,6 +227,8 @@ bool s_ticks_ready = false;
 char s_scale_label[12] = "";
 const char* s_badge = nullptr;
 const char* s_notice = nullptr;
+bool s_online = true;
+status::AltitudeMemory s_alt_memory;
 /** Toggles twice a second; emergency markers flash with it. */
 bool s_blink = false;
 /** Smoothed time to compose and send one frame, in microseconds. */
@@ -1352,7 +1355,8 @@ void buildFrame() {
   const Projection proj = currentProjection();
   prepareExtras(proj, millis());
   const unsigned long frame_age = millis() - base_ms;
-  if (base_ms == 0 || frame_age > config::kAdsbStaleMs) n = 0;
+  const unsigned long stale_ms = radar::staleMs();
+  if (base_ms == 0 || frame_age > stale_ms) n = 0;
 
   const float outer_km = radar::rangeCurrent().outer_km;
   const float inside_km =
@@ -1363,10 +1367,11 @@ void buildFrame() {
   s_item_count = 0;
   s_dot_count = 0;
   bool any_emergency = false;
+  s_alt_memory.beginFrame();
 
   for (size_t i = 0; i < n; ++i) {
     const Aircraft& plane = s_planes[i];
-    if (plane.pos_age_ms > config::kAdsbStaleMs - frame_age) continue;
+    if (plane.pos_age_ms > stale_ms - frame_age) continue;
     if (!filter.passes(plane.military, plane.emergency, plane.alt_ft)) {
       continue;  // filter changed since this list was fetched
     }
@@ -1380,7 +1385,8 @@ void buildFrame() {
     proj.toKm(lat, lon, &dx_km, &dy_km);
     const float dist_km = sqrtf(dx_km * dx_km + dy_km * dy_km);
     const uint16_t color =
-        plane.military ? kMilitaryGold : altitudeColor(plane.alt_ft);
+        plane.military ? kMilitaryGold
+                       : altitudeColor(s_alt_memory.steady(plane.hex, plane.alt_ft));
 
     if (dist_km > inside_km) {
       if (dist_km < 0.01f) {
@@ -1466,6 +1472,7 @@ void buildFrame() {
     }
   }
 
+  s_alt_memory.endFrame();
   radar::formatCurrentRing3Label(s_scale_label, sizeof(s_scale_label));
 
   const unsigned long now = millis();
@@ -1478,8 +1485,9 @@ void buildFrame() {
     s_badge = s_notice;
   } else if (s_weather_page) {
     s_badge = nullptr;
-  } else if (since_data > config::kAdsbStaleMs) {
-    s_badge = "NO DATA";
+  } else if (const char* feed = status::feedBadge(status::feedState(
+                 s_online, since_data, radar::overdueMs(), stale_ms))) {
+    s_badge = feed;
   } else if (any_emergency) {
     s_badge = "EMERGENCY";
   } else if (military_only) {
@@ -1971,6 +1979,8 @@ void radarDisplaySetWeatherPage(bool enabled) {
 }
 
 void radarDisplaySetNotice(const char* text) { s_notice = text; }
+
+void radarDisplaySetOnline(bool online) { s_online = online; }
 
 void radarDisplayAction(uint32_t recognized) {
   ++stats.actions;

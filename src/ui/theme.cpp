@@ -43,8 +43,11 @@ constexpr char kNamespace[] = "theme";
 constexpr char kKeyId[] = "id";
 constexpr char kKeyCustom[] = "custom";
 constexpr char kKeyCustomAlt[] = "customAlt";
+constexpr char kKeyAutoDay[] = "autoDay";
 
 uint8_t s_id = 0;
+bool s_auto_day = false;
+bool s_is_day = false;
 ThemeSpec s_custom = {"Custom", {}, true};
 Palette s_palette;
 
@@ -124,7 +127,10 @@ void derive(const ThemeSpec& spec) {
   p.altitude_colors = spec.altitude_colors;
 }
 
+bool daylightOverride() { return s_auto_day && s_is_day && s_id != kDaylightId; }
+
 const ThemeSpec& activeSpec() {
+  if (daylightOverride()) return kPresets[kDaylightId];
   return s_id < kPresetCount ? kPresets[s_id] : s_custom;
 }
 
@@ -143,6 +149,7 @@ void init() {
       memcpy(s_custom.rgb, stored, sizeof(stored));
     }
     s_custom.altitude_colors = prefs.getBool(kKeyCustomAlt, s_custom.altitude_colors);
+    s_auto_day = prefs.getBool(kKeyAutoDay, false);
     prefs.end();
   }
   derive(activeSpec());
@@ -170,8 +177,33 @@ bool select(uint8_t id) {
 
 const ThemeSpec& custom() { return s_custom; }
 
+bool autoDaylight() { return s_auto_day; }
+
+void setAutoDaylight(bool enabled) {
+  if (enabled == s_auto_day) return;
+  s_auto_day = enabled;
+  Preferences prefs;
+  if (prefs.begin(kNamespace, false)) {
+    prefs.putBool(kKeyAutoDay, enabled);
+    prefs.end();
+  }
+  derive(activeSpec());
+}
+
+bool setDaytime(bool is_day) {
+  if (is_day == s_is_day) return false;
+  const bool before = daylightOverride();
+  s_is_day = is_day;
+  if (daylightOverride() == before) return false;
+  derive(activeSpec());
+  return true;
+}
+
+bool daylightActive() { return daylightOverride(); }
+
 void reset() {
   s_id = 0;
+  s_auto_day = false;
   memcpy(s_custom.rgb, kPresets[0].rgb, sizeof(s_custom.rgb));
   s_custom.altitude_colors = kPresets[0].altitude_colors;
   Preferences prefs;
@@ -193,7 +225,7 @@ void setCustom(const uint32_t rgb[kSlotCount], bool altitude_colors) {
     prefs.putBool(kKeyCustomAlt, altitude_colors);
     prefs.end();
   }
-  if (s_id == kCustomId) {
+  if (s_id == kCustomId && !daylightOverride()) {
     derive(s_custom);
   }
 }

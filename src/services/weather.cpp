@@ -138,8 +138,10 @@ void drawPng(void* user, uint32_t x, uint32_t y, uint_fast8_t stride, size_t len
   if (y >= kTile || x >= kTile || !len || x + (len - 1) * stride >= kTile) return;
   static_cast<Decode*>(user)->pixels += len;
   for (size_t i = 0; i < len; ++i, argb += 4, x += stride) {
+    uint8_t r = argb[1], g = argb[2], b = argb[3];
+    recolourPrecip(r, g, b);
     s_tile[y * kTile + x] = argb[0] >= 32
-        ? std::max<uint16_t>(1, ui::radar::rgb565(argb[1], argb[2], argb[3]))
+        ? std::max<uint16_t>(1, ui::radar::rgb565(r, g, b))
         : 0;
   }
 }

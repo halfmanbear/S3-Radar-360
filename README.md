@@ -33,16 +33,16 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 **On the display**
 
 - Sharp 360×360 graphics: smooth fonts and rings, compass ticks, runways of large airports.
-- Aircraft drawn by type — airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter — pointing along their heading, coloured by altitude, with a speed line ahead and a trail behind.
+- Aircraft drawn by type — airliner, wide-body, four-engine, business jet, turboprop, light aircraft, fighter, military transport, glider or helicopter — pointing along their heading, coloured by altitude (steady: small climbs and gaps in the data don't flicker the colour), with a speed line ahead and a trail behind.
 - An aircraft card: press the button for the nearest aircraft's callsign, registration, full type, altitude, heading, speed, squawk and route with country flags; press again for the next one.
 - Tags with callsign, type and altitude, plus a climb or descent arrow. Tags never overlap: in busy airspace, farther aircraft drop to one line or none.
 - Military aircraft as a gold diamond, UK police (`P`) and air ambulance (`+`) symbols, and a military-only mode.
 - Adaptive labels: in busy skies, callsigns only, with one aircraft's full tag rotating every five seconds.
 - Emergency alerts for squawk 7500, 7600 and 7700: flashing rings, a red squawk line and an `EMERGENCY` badge.
 - A local map under the traffic: coastline, lakes, rivers, borders, motorways, main roads, town names and airfields.
-- Latest rain from RainViewer under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast from Open-Meteo and a Light to Heavy rain scale.
+- Latest rain from RainViewer under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast from Open-Meteo and a Light to Heavy rain scale. Snow shows lavender to violet and hail-strength cores magenta.
 - An optional radar sweep and a clock with a UK timezone preset.
-- Five colour themes and a fully custom palette.
+- Five colour themes and a fully custom palette, with an optional switch to Daylight between sunrise and sunset.
 
 **On the web page**
 
@@ -55,6 +55,7 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 **Under the hood**
 
 - Automatic backup data feeds if the main one stops answering.
+- A backup Wi-Fi network (web page → Network), joined when the main one can't be reached after three tries. The radar goes back to the main network on its next restart; the 20 s reset hold clears the backup too.
 - Easy Wi-Fi setup through the device's own hotspot, with QR codes to join it and to open the web page afterwards.
 - Every radar gets its own name and address, so several can share a network.
 - Crash-loop protection: after repeated crashes the radar starts in a safe mode that keeps the web page reachable.
@@ -175,7 +176,9 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 | Coloured rain beneath the map | Latest rain, if **Show latest weather** is on |
 | `EMERGENCY` badge | At least one aircraft in view is declaring an emergency |
 | `MIL ONLY` badge | The military-only filter is on |
-| `NO DATA` badge | No aircraft data received for 30 seconds |
+| `CACHED` badge | The last refresh is overdue (it failed); the aircraft shown are carried forward from the last good list |
+| `NO DATA` badge | No aircraft data for 30 seconds (up to 50 seconds on the 50–200 km ranges, which refresh less often); aircraft are hidden |
+| `OFFLINE` badge | Wi-Fi is down; the radar reconnects by itself |
 
 Aircraft on the ground are hidden unless **Aircraft on the ground** is on; airport service vehicles and towers are never shown. Colours in this table are those of the default theme.
 
@@ -204,9 +207,9 @@ Once the radar is on your network, scan the QR code or open the address shown on
 | Aircraft | Military-only, ground aircraft, altitude limits, most aircraft shown, runways, distance, altitude and speed units, adaptive labels, police and medical aircraft lists, what to show for each aircraft, and the altitude colour key |
 | Map | Download or remove a map, and a switch for each layer |
 | Location | Where the radar is centred, and your saved locations |
-| Colours | Theme picker and the custom colour editor |
+| Colours | Theme picker, Daylight by day, and the custom colour editor |
 | Screen | Brightness, weather overlay, automatic page switching, radar sweep, clock and timezone, rotation and an invert-colours fix |
-| Network | Device name and web server port, plus links to Wi-Fi setup and device info |
+| Network | Device name and web server port, backup Wi-Fi network, plus links to Wi-Fi setup and device info |
 | Device health | How the device is doing |
 | Firmware update | The installed version, checking GitHub for a newer one, and installing it or an uploaded `.pru` file |
 
@@ -289,6 +292,8 @@ Double-tap the button to open the weather page. It downloads up to seven rain fr
 
 On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F when **miles** is chosen, otherwise °C; wind and gusts use the **Speed** setting.
 
+Rain is drawn in RainViewer's colours. Snow is shown lavender (light) to violet (heavy), and the strongest cores (55 dBZ and up, usually hail) magenta.
+
 Rain radar by [RainViewer](https://www.rainviewer.com/). Conditions and forecast by [Open-Meteo](https://open-meteo.com/).
 
 ### Colour themes
@@ -296,6 +301,8 @@ Rain radar by [RainViewer](https://www.rainviewer.com/). Conditions and forecast
 ![The five built-in themes](docs/images/themes.png)
 
 Pick a theme under **Colours**: Night navy (default), Classic green, Amber, Night red or Daylight. All of them colour aircraft by altitude and use the same colours for military aircraft and for the map layers (teal airports, blue water, amber roads, purple borders, grey town names); Daylight uses darker shades of those so they read on its light background. Choose **Custom** to edit your own; it starts as a copy of whichever theme was showing, and each colour applies as soon as you pick it.
+
+Switch on **Daylight theme by day** to draw Daylight from sunrise to sunset at the radar's location and your chosen theme at night. It checks the sun once a minute, once the clock is set.
 
 | Colour | Used for |
 |---|---|
@@ -345,7 +352,7 @@ The radar validates the board ID, app length and SHA-256 before selecting the in
 | Picture is sideways or upside down | Web page → Screen → **Rotation** |
 | The `.local` address doesn't open | Use the IP address from the **Open radar settings** screen or your router's device list; add `:port` if you changed the port |
 | No aircraft | Check the location, try the 25 km range, and make sure military-only is off |
-| `NO DATA` badge | The radar has received no usable aircraft snapshot recently. Check your internet connection; **Device health** shows the feed and the last request. |
+| `CACHED` or `NO DATA` badge | The radar has received no usable aircraft snapshot recently. Check your internet connection; **Device health** shows the feed and the last request. |
 | `Weather unavailable` | The rain frames could not be downloaded. Check the internet connection; the radar tries again by itself. |
 | Location is refused | The message quotes what the radar received. Enter plain decimal numbers, such as `44.2541` and `-121.1500`. |
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
@@ -497,12 +504,14 @@ Fields accepted by `/api/settings`:
 | `ac_show` | Bit mask: 1 callsign, 2 type, 4 altitude, 8 speed line, 16 trail |
 | `map_layers` | Bit mask: 1 coast and lakes, 2 rivers, 4 borders, 8 motorways, 16 main roads, 32 towns, 64 airfields |
 | `theme` | Preset 0–4, or 255 for custom |
+| `auto_day` | Daylight theme between sunrise and sunset, 0 or 1 (state also gives `day_active`) |
 | `custom`, `custom_alt` | Fourteen `RRGGBB` values separated by commas; colour by altitude 0 or 1 |
 | `brightness`, `rotation`, `invert` | 5–255; 0–3 quarter turns; 0 or 1 |
 | `weather`, `sweep`, `clock` | 0 or 1 |
 | `auto_flight_s`, `auto_weather_s` | Seconds on the radar / weather page before switching to the other; 0 stays (10–3600) |
 | `timezone` | `utc` or `uk` |
 | `name`, `port` | Device name; web server port |
+| `backup_ssid`, `backup_pass` | Backup Wi-Fi network; an empty `backup_ssid` removes it. State gives `backup_ssid` only, never the password |
 
 ## SuperMini boards
 

@@ -24,6 +24,7 @@
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
+#include "ui/sun.h"
 #include "ui/theme.h"
 
 #ifdef BOARD_HAS_PSRAM
@@ -330,13 +331,31 @@ void loop() {
     services::mapstore::selectForLocation();
   }
 
+  // Automatic day theme: look at the sun once a minute, once the clock is set.
+  static uint32_t sun_checked_ms = 0;
+  static bool sun_auto = false;
+  const bool auto_day = ui::theme::autoDaylight();
+  if (auto_day && (!sun_auto || millis() - sun_checked_ms >= 60000)) {
+    const time_t now = time(nullptr);
+    if (now >= 1577836800) {
+      sun_checked_ms = millis();
+      sun_auto = true;
+      ui::theme::setDaytime(ui::sun::isDay(now, services::location::lat(),
+                                           services::location::lon()));
+    }
+  } else if (!auto_day) {
+    sun_auto = false;  // check straight away when it is switched on again
+  }
+
   if (services::web::rebootPending()) {
     Serial.println("Restarting on request");
     delay(400);  // let the browser receive the reply
     ESP.restart();
   }
 
-  if (WiFi.status() != WL_CONNECTED) {
+  const bool wifi_up = WiFi.status() == WL_CONNECTED;
+  ui::radarDisplaySetOnline(wifi_up);
+  if (!wifi_up) {
     g_info_screen_until_ms = 0;
     if (g_wifi_down_since == 0) {
       g_wifi_down_since = millis();
