@@ -239,7 +239,7 @@ void statusScreenBoot(const char* version, const char* notice) {
   snprintf(line, sizeof(line), "version %s", version);
   const bool has_notice = notice != nullptr && notice[0] != '\0';
   const TextLine lines[] = {
-      {"C3-Radar", UiFont::kTitle26, config::kTextOnBlack},
+      {"S3-Radar-360", UiFont::kTitle26, config::kTextOnBlack},
       {line, UiFont::kCardinal20, kColorDim},
       {has_notice ? notice : "starting", UiFont::kBody22,
        has_notice ? ui::radar::rgb565(255, 190, 70) : kColorGreen},

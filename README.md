@@ -1,23 +1,32 @@
-# C3-Radar
+# S3-Radar-360
 
-A live aircraft radar for your desk. An **ESP32-C3 Super Mini** or **ESP32-S3 SuperMini** wired to a **2.1" round 360×360 GC9B72 display**, or a ready-made **[GeekMagic Radar 360 (RD03)](#geekmagic-radar-360-rd03)**, shows the planes around you, taken from free community ADS-B feeds. No receiver or antenna needed — just Wi-Fi.
+A live aircraft radar for the **[GeekMagic Radar 360 (RD03)](#install-the-firmware)**, the ready-made desk display with an ESP32-S3 and a 2.1" round 360×360 screen. It shows the planes around you, taken from free community ADS-B feeds, with the latest rain beneath them. No receiver or antenna needed — just Wi-Fi.
 
 ![Radar display around London Heathrow: live traffic with the radar sweep and clock, the latest rain overlay, and police, air ambulance and military symbols at 5 km](docs/images/display-hero.png)
 
 *Rendered with the firmware's own drawing code (see [PC preview](#pc-preview)) from captured live traffic, a real RainViewer rain frame and an OpenStreetMap map. The police helicopter, air ambulance and military aircraft in the right-hand picture are simulated.*
 
-C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar) (made for a 1.28" 240×240 GC9A01) to the larger GC9B72 panel, and has grown a web page, maps, themes and over-the-air updates.
+S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork moves it to the RD03 and adds:
 
-> **Status: beta.** The ESP32-C3 build runs on real hardware. The ESP32-S3 SuperMini build compiles and passes the same tests but is newer and less proven. The RD03 build runs on a test board, including browser updates, but has not finished its [acceptance checks](#geekmagic-radar-360-rd03). If something misbehaves, see [Troubleshooting](#troubleshooting) and please open an issue.
+- RD03 board support: its 16 MB flash layout, 8 MB PSRAM and function button.
+- Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page.
+- Military, UK police and air ambulance symbols, and adaptive labels for busy skies.
+- An optional radar sweep and a clock.
+- QR codes to join the setup hotspot and to open the web page.
+- Firmware updates that check GitHub for a new release.
+- A faster display mode that redraws only the parts of the screen that change.
+
+> **Status: beta.** The RD03 build runs on a test board, including browser updates, but has not finished its [acceptance checks](#status-of-the-rd03-build), so no RD03 release files are published yet: [build it from source](#build-from-source). If something misbehaves, see [Troubleshooting](#troubleshooting) and please open an issue.
 
 ## Contents
 
 - [Features](#features)
-- [What you need](#what-you-need) · [Wiring](#wiring) · [Install the firmware](#install-the-firmware) · [First-time setup](#first-time-setup)
-- [Reading the display](#reading-the-display)
-- [The web page](#the-web-page): [locations](#locations), [map](#the-map), [aircraft options](#aircraft-options), [themes](#colour-themes), [updates](#updating-the-firmware), [health](#device-health), [network](#network-settings)
+- [What you need](#what-you-need) · [Install the firmware](#install-the-firmware) ([P1 header](#the-p1-header)) · [First-time setup](#first-time-setup)
+- [Reading the display](#reading-the-display) · [The button](#the-button)
+- [The web page](#the-web-page): [locations](#locations), [map](#the-map), [aircraft options](#aircraft-options), [weather, sweep and clock](#weather-sweep-and-clock), [themes](#colour-themes), [updates](#updating-the-firmware), [health](#device-health), [network](#network-settings)
 - [Troubleshooting](#troubleshooting)
 - [Build from source](#build-from-source)
+- [SuperMini boards](#supermini-boards)
 
 ## Features
 
@@ -30,7 +39,7 @@ C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/Mat
 - Adaptive labels: in busy skies, callsigns only, with one aircraft's full tag rotating every five seconds.
 - Emergency alerts for squawk 7500, 7600 and 7700: flashing rings, a red squawk line and an `EMERGENCY` badge.
 - A local map under the traffic: coastline, lakes, rivers, borders, motorways, main roads, town names and airfields.
-- Latest rain from RainViewer under the traffic, and a double-tap weather playback page (S3 SuperMini and RD03).
+- Latest rain from RainViewer under the traffic, and a double-tap weather playback page.
 - An optional radar sweep and a clock with a UK timezone preset.
 - Five colour themes and a fully custom palette.
 
@@ -47,73 +56,85 @@ C3-Radar started as a port of [MatixYo/ESP32-Plane-Radar](https://github.com/Mat
 - Automatic backup data feeds if the main one stops answering.
 - Easy Wi-Fi setup through the device's own hotspot, with QR codes to join it and to open the web page afterwards.
 - Every radar gets its own name and address, so several can share a network.
+- Crash-loop protection: after repeated crashes the radar starts in a safe mode that keeps the web page reachable.
 
 ## What you need
 
 | Part | Notes |
 |---|---|
-| ESP32-C3 Super Mini **or** ESP32-S3 SuperMini | 4 MB flash, USB-C. The S3 (ESP32-S3FH4R2) is faster and has PSRAM, which the weather page needs; otherwise both run the same features. |
-| 2.1" round TFT, GC9B72, 360×360, SPI | The back of the board is marked `GC9B72` |
-| 8 jumper wires | 7 if you skip the backlight wire |
-| USB-C data cable | For flashing and power |
-
-The GeekMagic Radar 360 (RD03) needs none of the parts above: see [its own section](#geekmagic-radar-360-rd03).
-
-## Wiring
-
-| Display pin | ESP32-C3 Super Mini | ESP32-S3 SuperMini |
-|---|---|---|
-| VCC | **3V3** (do not use 5 V) | **3V3** (do not use 5 V) |
-| GND | GND | GND |
-| SCL | GPIO 4 | GPIO 12 |
-| SDA | GPIO 3 | GPIO 11 |
-| CS | GPIO 1 | GPIO 10 |
-| DC | GPIO 10 | GPIO 9 |
-| RST (RES) | GPIO 0 | GPIO 8 |
-| BL (BLK) | GPIO 5 (optional) | GPIO 13 (optional) |
-
-- On the S3 SuperMini these are eight neighbouring pins on one edge of the board, in this order: `3V3, GND, 13, 12, 11, 10, 9, 8`. Look-alike boards exist with a different pin order, so check the labels printed on yours.
-- BL is optional. The brightness slider dims the picture either way, and also dims the backlight when BL is wired.
-- The button is the board's own BOOT button on both boards.
-- Pins are set in [`include/config.h`](include/config.h) if you need a different layout.
+| GeekMagic Radar 360 (RD03) | ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM), a 2.1" round GC9B72 360×360 screen and one function button. Tested with the stock **radar21en V0.4.41** firmware as the starting point. |
+| USB-C cable | Power |
+| 3.3 V USB-to-UART adapter and 4–5 jumper wires | Only for the first install, through the 6-pin **P1** header on the board. Later updates go through the web page. |
+| A computer with [PlatformIO](https://platformio.org/install/cli) and [esptool](https://docs.espressif.com/projects/esptool/) | To build and flash the firmware (`pip install esptool`) |
 
 ## Install the firmware
 
-Each [release](https://github.com/halfmanbear/S3-Radar-360/releases) has an initial install image and a browser update package for each supported SuperMini.
+The first install goes over the serial header, once. The stock firmware's own web update only accepts GeekMagic images, so it can't install this one. The install replaces the stock firmware and changes the flash layout to two firmware slots plus map storage.
 
-| File | Use it for |
+### The P1 header
+
+Open the case to reach the 6-pin **P1** header. From left to right:
+
+| 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|
+| **GND** | **TX** (GPIO 43) | **RX** (GPIO 44) | **3.3V** | **IO0** (BOOT) | **EN** (reset) |
+
+| Adapter | P1 |
 |---|---|
-| `…-full.bin` | First install over USB. Flashed at address **0x0**. Erases saved settings. |
-| `plane-radar-supermini.pru` or `plane-radar-s3supermini.pru` | Browser update package for the C3 or S3 SuperMini, respectively |
-| `…-update.bin` | Raw update image for older SuperMini firmware |
+| GND | GND (pin 1) |
+| RXD | TX (pin 2) |
+| TXD | RX (pin 3) |
+| *(jumper or loose wire to GND)* | IO0 (pin 5), only to enter download mode |
+| *(loose wire, touched to GND)* | EN (pin 6), to reset |
 
-### From a browser
+- Power the board from **USB-C only**. Leave P1's 3.3V pin unconnected; never power it from the adapter as well.
+- The adapter must use **3.3 V** logic. A 5 V adapter can damage the ESP32-S3.
+- **Never** run `espefuse burn_*` commands. The board has no flash encryption or secure boot, and burning eFuses can't be undone.
 
-1. Open [esptool-js](https://espressif.github.io/esptool-js/) in Chrome or Edge.
-2. Put the board in download mode: hold **BOOT**, tap **RESET**, release **BOOT**.
-3. Click **Connect** and pick the board's serial port.
-4. Set the flash address to `0x0`, choose the `-full.bin` file for your board, click **Program**.
-5. Tap **RESET** when it finishes.
+### Download mode
 
-### From the command line
+1. Connect IO0 to GND.
+2. Power the board on, or briefly touch EN to GND.
+3. Release IO0 (esptool connects while the chip is in the ROM loader).
 
-```bash
-pip install esptool
-```
+### 1. Back up the stock firmware
 
-For the C3:
-
-```bash
-esptool.py --chip esp32c3 write_flash 0x0 firmware/c3-radar-esp32c3-full.bin
-```
-
-For the S3:
+Read the whole 16 MiB flash and check the copy. Keep it: it is the only way back to the stock firmware.
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 firmware/c3-radar-esp32s3-full.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 read_flash 0 0x1000000 radar_full_16MB.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16MB.bin
 ```
+
+`PORT` is the adapter's serial port, such as `/dev/cu.usbserial-0001` on a Mac or `COM5` on Windows. The backup contains your Wi-Fi password and the stock firmware's API keys, so keep it private and never upload it.
+
+### 2. Build and flash
+
+```bash
+pio run -e rd03 -t merge
+esptool.py --chip esp32s3 --port PORT --baud 921600 erase_flash
+esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 .pio/build/rd03/firmware-merged.bin
+```
+
+Erasing first clears the stock settings and maps, which use a different layout. Re-enter download mode between commands if esptool can't connect.
+
+### 3. Start it
+
+Disconnect IO0 from GND and touch EN to GND, or unplug and replug USB-C. The screen shows **Join Wi-Fi**: carry on with [First-time setup](#first-time-setup).
 
 After that, updates go through the web page: see [Updating the firmware](#updating-the-firmware).
+
+### Going back to stock
+
+Enter download mode and restore the backup:
+
+```bash
+esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 radar_full_16MB.bin
+```
+
+### Serial log
+
+With IO0 left unconnected, open the adapter's port at 115200 baud (for example `pio device monitor -b 115200 -p PORT`) to see the boot log, restart reasons and crash traces.
 
 ## First-time setup
 
@@ -149,7 +170,7 @@ After that, updates go through the web page: see [Updating the firmware](#updati
 | Thin blue, amber and dashed purple lines, grey names | The map: water, roads, borders and towns |
 | Time at the top | Clock (`--:--` until the time is known) |
 | Green sweep | Radar sweep, if switched on |
-| Coloured rain beneath the map | Latest rain, if **Show latest weather** is on (S3 SuperMini and RD03) |
+| Coloured rain beneath the map | Latest rain, if **Show latest weather** is on |
 | `EMERGENCY` badge | At least one aircraft in view is declaring an emergency |
 | `MIL ONLY` badge | The military-only filter is on |
 | `NO DATA` badge | No aircraft data received for 30 seconds |
@@ -158,12 +179,12 @@ Aircraft on the ground are hidden. Colours in this table are those of the defaul
 
 ### The button
 
-The SuperMini boards use their **BOOT** button. The RD03 uses its single function button. It is separate from IO0, so pressing it never enters the ROM loader.
+The RD03 has a single function button. It is separate from IO0, so pressing it never enters the ROM loader.
 
 | Action | Effect |
 |---|---|
-| Short press | Next range (5 → 10 → 15 → 25 km). On boards with weather support the change waits 300 ms in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
-| Double-tap within 300 ms | Switch between the aircraft radar and weather playback (S3 SuperMini and RD03 with working PSRAM) |
+| Short press | Next range (5 → 10 → 15 → 25 km). The change waits 300 ms in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
+| Double-tap within 300 ms | Switch between the aircraft radar and weather playback |
 | Hold 0.7 seconds or longer, then release before 3 seconds | On the aircraft radar with adaptive labels in compact mode, show the next aircraft's full tag |
 | Hold 3 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
 
@@ -219,12 +240,10 @@ Things to know:
 
 - Maps live in the device's flash memory and survive power cuts and firmware updates.
 - The radar keeps up to eight maps and automatically uses the one nearest its centre, within 30 km.
-- All maps share about 0.45 MB. The Map section shows how much is free.
+- All maps share about 9.9 MB of flash. The Map section shows how much is free.
 - A new map is simplified to fit the space that is left. If a busy area comes out too coarse, remove a map you no longer need and download again.
 - Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
-
-Map replacements require free space for the new map alongside the existing copy. Deleted maps free space at the end of storage. Interior space becomes available when all later maps are removed. Older firmware
-may stop reading stored maps at the first record deleted by this version.
+- Deleting a map frees its space only once every map stored after it is also removed.
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
@@ -244,6 +263,21 @@ Below the switches is a key to the altitude colours, from 0 to 42,000 ft and abo
 
 Military status comes from the feed's aircraft database. Police and medical symbols use the UK CAA `UKP` and `HLE` callsign formats. Enter known aircraft as exact ICAO addresses or registrations in the corresponding web fields, separated by commas or spaces. [CAA callsign policy](https://www.caa.co.uk/publication/download/20508)
 
+### Weather, sweep and clock
+
+![Latest rain overlaid on the aircraft radar at 15 km, and the weather playback page](docs/images/display-weather.png)
+
+Under **Screen**:
+
+- **Show latest weather** draws the latest rain frame beneath the map and aircraft. Off by default.
+- **Radar sweep** adds a green sweep beneath the aircraft. Off by default.
+- **Clock** is on by default and shows `--:--` until the time is known.
+- **Timezone** is UTC by default, or UK with automatic GMT/BST.
+
+Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone. Double-tap again to return to the aircraft. Both views share the range, so a single tap changes it on either.
+
+Weather data by [RainViewer](https://www.rainviewer.com/).
+
 ### Colour themes
 
 ![The five built-in themes](docs/images/themes.png)
@@ -262,11 +296,9 @@ Pick a theme under **Colours**: Night navy (default), Classic green, Amber, Nigh
 
 ### Updating the firmware
 
-Under **Firmware update**, choose **Check for updates** to compare the installed version with the configured GitHub repository's latest stable release. If a package is available for your board, select **Install update**. For an offline or private release, select the board's `.pru` file and choose **Upload update file**. Tap the radar button when the screen prompts for confirmation.
+Under **Firmware update**, choose **Check for updates** to compare the installed version with the latest stable release of this repository. If a package is available for your board, select **Install update**. Until RD03 releases are published, build the package yourself (see [Build from source](#build-from-source)), select it and choose **Upload update file**. Tap the radar button when the screen prompts for confirmation.
 
-The radar validates the board ID, app length and SHA-256 before selecting the inactive app slot. The new version confirms its boot once the display and the LAN web page or setup portal start. Updates preserve Wi-Fi, locations, display settings and maps.
-
-Older SuperMini firmware with the legacy update page can use its board's raw `-update.bin` to install the browser-update-capable version. Firmware before 0.11 needs a USB install to get the two-slot layout. A merged `-full.bin` is for initial installation or recovery over USB or UART.
+The radar validates the board ID, app length and SHA-256 before selecting the inactive app slot. The new version confirms its boot once the display and the LAN web page or setup portal start; if it doesn't, the board goes back to the previous version. Updates preserve Wi-Fi, locations, display settings and maps.
 
 ### Device health
 
@@ -296,92 +328,78 @@ Older SuperMini firmware with the legacy update page can use its board's raw `-u
 
 | Problem | Try this |
 |---|---|
-| Screen stays black | Check VCC is on 3V3 and every wire against the table for your board. If BL is wired, check it goes to the BL pin in the table; if not, leave it unconnected. |
 | Colours look like a photo negative | Web page → Screen → **Invert colours** |
-| Red and blue are swapped | Your panel uses the other colour order: set `kDisplayRgbOrder` to `false` in `include/config.h` and rebuild |
 | Picture is sideways or upside down | Web page → Screen → **Rotation** |
 | The `.local` address doesn't open | Use the IP address from the **Open radar settings** screen or your router's device list; add `:port` if you changed the port |
 | No aircraft | Check the location, try the 25 km range, and make sure military-only is off |
 | `NO DATA` badge | The radar has received no usable aircraft snapshot recently. Check your internet connection; **Device health** shows the feed and the last request. |
+| `Weather unavailable` | The rain frames could not be downloaded. Check the internet connection; the radar tries again by itself. |
 | Location is refused | The message quotes what the radar received. Enter plain decimal numbers, such as `44.2541` and `-121.1500`. |
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
 | Stuck on the **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold the button for 3 seconds and run setup again. |
 | Setup hotspot appears after a power cut | Your router was probably still starting. When a network is already saved, the hotspot closes after 3 minutes (unless you are using it) and the radar goes back to retrying your network. |
-| Firmware update is refused | Choose the `.pru` package for your board and tap the button when prompted |
+| Firmware update is refused | Choose the `.pru` package built for `rd03`, and tap the button when prompted |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
-| Black screen with no "C3-Radar starting" text at power-up | The display itself is not responding: check wiring and power |
+| Screen stays black, with no start-up text at power-up | The display is not responding. Check the firmware was built for `rd03`; reflash over the [P1 header](#the-p1-header) if needed. |
 | Forgot the web port | Hold the button for 3 seconds to reset everything |
 
-For more detail, connect over USB and open a serial monitor at 115200 baud.
+For more detail, read the [serial log](#serial-log).
 
-## GeekMagic Radar 360 RD03
+### Status of the RD03 build
 
-The `rd03` target is for the GeekMagic Radar 360 with 16 MB flash, 8 MB PSRAM,
-and a single function button. Use the RD03 CI artifacts or build with
-`pio run -e rd03 -t merge`. The SuperMini binaries are for different boards.
+CI builds the RD03 firmware for inspection, but the release workflow publishes RD03 files only after the build passes these checks on hardware:
 
-RD03 uses the UART0 header with a 3.3 V logic adapter and a shared ground.
-Power the board through USB-C. Hold IO0 low during reset to enter the ROM
-loader. Before replacing stock firmware, back up the full 16 MiB flash with
-esptool and verify the backup. The first install uses the RD03 merged image
-at offset `0x0` and migrates the stock partition layout. Restore the full
-backup at `0x0` to return to stock. RD03 requires a one-time UART install
-of an OTA-capable build before browser updates are available. The running
-device must have the supported RD03 two-slot partition layout.
-
-CI builds RD03 for inspection. Release distribution awaits physical board
-acceptance, including cold boot, display alignment at web rotation 0°,
-backlight, function button, Wi-Fi, map upload, serial recovery and a complete
-browser update and rollback test. To create a local RD03 bench package, use
-the version compiled into the app:
-
-```sh
-python3 scripts/package_update.py rd03 0.15.0 .pio/build/rd03/firmware.bin /tmp/plane-radar-rd03.pru
-```
+- [x] Display alignment at web rotation 0°, function button, Wi-Fi, map upload and weather
+- [x] Browser update
+- [ ] Cold boot, backlight and serial recovery
+- [ ] A complete browser update and rollback test
 
 ## Build from source
 
-You need [PlatformIO](https://platformio.org/install/cli). The build targets are `supermini` for the ESP32-C3, `s3supermini` for the ESP32-S3 SuperMini, and `rd03` for the GeekMagic Radar 360.
+You need [PlatformIO](https://platformio.org/install/cli). The RD03 target is `rd03`.
 
 ```bash
-pio run -e supermini -t upload
+pio run -e rd03 -t merge
 ```
+
+This writes the full image for a serial install to `.pio/build/rd03/firmware-merged.bin`, and the app alone to `firmware.bin` next to it. To set the version, export `PLANE_RADAR_BUILD_VERSION` (such as `0.15.6`) before building. Then make a browser update package with the same version:
 
 ```bash
-pio device monitor
+python3 scripts/package_update.py rd03 0.15.6 .pio/build/rd03/firmware.bin plane-radar-rd03.pru
 ```
 
-To make the full image for USB flashing (written to `.pio/build/<target>/firmware-merged.bin`; the update image is `firmware.bin` next to it):
+The `rd03` build uses the faster display mode, which keeps the last frame in PSRAM and sends only the parts of the screen that changed; **Device health** reports it next to the redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
 
-```bash
-pio run -e supermini -t merge
-```
-
-Pushing a tag such as `v1.0.0` makes GitHub Actions build both boards and attach the four files to a release.
+Pushing a tag such as `v1.0.0` makes GitHub Actions build every target and attach the SuperMini files to a release.
 
 ### Where things are
 
 | Path | Contents |
 |---|---|
-| `include/config.h` | Pins for each board, default location, timings |
+| `include/config.h` | Pins for each board, default location, timings, the release repository |
 | `platformio.ini` | Build targets |
-| `partitions/plane_radar.csv` | Flash layout: two firmware slots and map storage |
+| `partitions/rd03.csv` | RD03 flash layout: two firmware slots and map storage |
 | `src/ui/radar_display.cpp` | Radar drawing |
-| `src/ui/strip_canvas.cpp` | Low-level drawing into the strip buffer |
+| `src/ui/strip_canvas.cpp`, `include/ui/retained_display.h` | Low-level drawing into the strip buffer, and the faster display mode |
 | `src/ui/theme.cpp` | Colour themes and the altitude colour scale |
 | `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and flash storage |
+| `src/ui/status_screens.cpp` | Setup, QR and status screens |
+| `src/services/weather.cpp` | Rain frame download and playback |
+| `src/services/firmware_update.cpp` | Update check, package checks and installation |
 | `src/services/web_ui.cpp`, `web_page.h` | Web page and its API |
 | `src/services/adsb_client.cpp`, `adsb_store.cpp` | Data feeds, download and parsing |
 | `src/services/radar_location.cpp` | Location and saved locations |
 | `src/services/wifi_setup.cpp` | Wi-Fi setup and web server start-up |
-| `scripts/` | Generators for fonts, aircraft icons and the airport database |
-| `tools/host_preview/` | PC preview build |
+| `scripts/` | Generators for fonts, aircraft icons and the airport database; update packaging |
+| `tools/host_preview/`, `tools/host_tests/` | PC preview build and host tests |
 
-### How it fits on a small chip
+### How it draws
 
-- A full 360×360 frame is 259 KB, more than an ESP32-C3 can spare. Each frame is drawn in eight horizontal strips that share one 32 KB buffer.
-- The C3 has no floating-point hardware, so per-pixel work (rings, lines, icons, blending) uses integers only. Aircraft icons are pre-rotated at build time.
-- Maps are prepared in the browser and read straight from flash, so they use no RAM.
+- A full 360×360 frame is 259 KB. Each frame is drawn in horizontal strips that share one 32 KB buffer, so the same code also runs on boards without PSRAM.
+- On the RD03, the faster display mode keeps the previous frame and the static background in PSRAM, and sends only the tiles that changed. The map's lines are recorded once and replayed until the map, range or colours change.
+- Encrypted connections keep their buffers in PSRAM, which leaves internal memory free for the display's DMA buffers.
+- Per-pixel work (rings, lines, icons, blending) uses integers only. Aircraft icons are pre-rotated at build time.
+- Maps are prepared in the browser and read straight from flash.
 - The web page's screen copy re-draws the frame strip by strip into the network connection.
 
 ### Regenerating assets
@@ -416,7 +434,7 @@ curl -o snapshot.json "https://opendata.adsb.fi/api/v3/lat/40.64/lon/-73.78/dist
 mkdir -p out && tools/host_preview/host_preview data out 40.64 -73.78 3 0 snapshot.json
 ```
 
-The arguments are: font folder, output folder, latitude, longitude, range index (0–3), military-only (0 or 1), then one or more snapshots. Optional environment variables:
+The arguments are: font folder, output folder, latitude, longitude, range index (0–3), military-only (0 or 1), then one or more snapshots. Optional environment variables (they keep the `C3_` prefix from C3-Radar):
 
 | Variable | Effect |
 |---|---|
@@ -461,37 +479,37 @@ Fields accepted by `/api/settings`:
 | `theme` | Preset 0–4, or 255 for custom |
 | `custom`, `custom_alt` | Fourteen `RRGGBB` values separated by commas; colour by altitude 0 or 1 |
 | `brightness`, `rotation`, `invert` | 5–255; 0–3 quarter turns; 0 or 1 |
+| `weather`, `sweep`, `clock` | 0 or 1 |
+| `timezone` | `utc` or `uk` |
 | `name`, `port` | Device name; web server port |
+
+## SuperMini boards
+
+The firmware still builds for the hand-wired boards from C3-Radar: `supermini` (ESP32-C3 Super Mini) and `s3supermini` (ESP32-S3 SuperMini), each with a 2.1" GC9B72 360×360 SPI panel. This fork does not test them on hardware; see [C3-Radar](https://github.com/ShadowStacker/C3-Radar) for their full guide and releases. They use the board's **BOOT** button. The C3 has no PSRAM, so it has no weather page and a single tap changes range at once.
+
+| Display pin | ESP32-C3 Super Mini | ESP32-S3 SuperMini |
+|---|---|---|
+| VCC | **3V3** (do not use 5 V) | **3V3** (do not use 5 V) |
+| GND | GND | GND |
+| SCL | GPIO 4 | GPIO 12 |
+| SDA | GPIO 3 | GPIO 11 |
+| CS | GPIO 1 | GPIO 10 |
+| DC | GPIO 10 | GPIO 9 |
+| RST (RES) | GPIO 0 | GPIO 8 |
+| BL (BLK) | GPIO 5 (optional) | GPIO 13 (optional) |
+
+```bash
+pio run -e supermini -t upload
+```
+
+If red and blue are swapped on a DIY panel, set `kDisplayRgbOrder` to `false` in `include/config.h` and rebuild.
 
 ## Credits and licence
 
-- Original project: [ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar) by MatixYo.
+- Forked from [C3-Radar](https://github.com/ShadowStacker/C3-Radar) by ShadowStacker, a port of [ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar) by MatixYo.
 - Aircraft data: [adsb.fi](https://opendata.adsb.fi/), [adsb.lol](https://www.adsb.lol/) and [airplanes.live](https://airplanes.live/).
+- Weather data: [RainViewer](https://www.rainviewer.com/).
 - Airport data: [OurAirports](https://ourairports.com/). Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via the Overpass API.
 - Libraries: [LovyanGFX](https://github.com/lovyan03/LovyanGFX), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson).
 
 Released under the [MIT licence](LICENSE).
-
-### Weather, sweep, and clock
-
-![Latest rain overlaid on the aircraft radar at 15 km, and the weather playback page](docs/images/display-weather.png)
-
-On the S3 SuperMini and RD03 with working PSRAM, double-tap the radar button
-within 300 ms to switch between aircraft radar and weather playback. A single
-tap changes the shared range after the double-tap window. The weather page
-replays up to seven observed precipitation frames from the latest available
-hour, oldest first, with the newest frame held longer. Its rain timestamp uses
-the same timezone as the current clock. On the C3 or when PSRAM is unavailable,
-a single tap changes range immediately. Holding the button for three seconds
-erases Wi-Fi, location and settings (see [The button](#the-button)).
-
-In the web settings, **Show latest weather** overlays the latest precipitation
-frame on the aircraft radar. **Radar sweep** adds a green sweep beneath the
-aircraft. Both are off by default. **Clock** is on by default and shows
-`--:--` until SNTP synchronizes. **Timezone** defaults to UTC and offers a UK
-preset with automatic GMT/BST. Weather data by [RainViewer](https://www.rainviewer.com/).
-
-The setup hotspot displays a **Join Wi-Fi** QR code. You can also join the SSID
-shown on screen and open `192.168.4.1`. After joining your network, scan
-**Open radar settings** or enter the displayed URL, including its port if
-configured. The screen returns to the radar after 15 seconds or a tap.
