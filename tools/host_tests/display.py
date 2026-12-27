@@ -34,6 +34,9 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             env["C3_FAIL_DMA"] = "1"
         for count, options in cases:
+            if count == 0:
+                options.update(C3_TEST_COUNTDOWN="1", C3_NEXT_VERSION="1.2.3",
+                               C3_NOTES="RD03NOTES|1.2.3|One|Two|Three|Four|END")
             out = base / mode / str(count)
             out.mkdir(parents=True)
             files = []
@@ -47,6 +50,8 @@ with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([preview / "host_preview", root / "data", out, "40.64",
                             "-73.78", str(4+(count-60)%3 if count>=60 else 1), "0", *files], env=dict(env, **options),
                            check=True)
+            if count == 0:
+                assert (out / "tick.bmp").read_bytes() == (out / "fresh.bmp").read_bytes()
             for name in ("radar", "radar_stream", "replay-0", "replay-1",
                          "replay-2", *(["weather"] if "C3_WEATHER" in options else [])):
                 bmp = out / (name + ".bmp")

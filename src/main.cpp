@@ -301,19 +301,25 @@ void loop() {
   services::web::pollUpdateTimeout();
   g_fetch_paused.store(services::boot::skipFetch());
   static unsigned showing_update_prompt = 0;
+  static uint32_t prompt_started = 0;
   if (services::web::updateAwaitingTap()) {
     const unsigned seconds = services::web::secondsLeft();
-    if (seconds != showing_update_prompt) {
+    const uint32_t armed = services::web::updateArmedAt();
+    if (!showing_update_prompt || prompt_started != armed) {
+      prompt_started = armed;
       ui::radarDisplayHidden();
       statusScreenUpdateConfirm(services::web::selection(), seconds);
       showing_update_prompt = seconds;
       g_radar_visible = false;
       g_info_screen_until_ms = 0;
+    } else if (seconds != showing_update_prompt) {
+      statusScreenUpdateCountdown(seconds);
+      showing_update_prompt = seconds;
     }
     delay(10);
     return;
   }
-  showing_update_prompt = false;
+  showing_update_prompt = 0;
 
   // Wherever the location was changed from (web page, setup form, reset),
   // switch to the stored map for the new spot.

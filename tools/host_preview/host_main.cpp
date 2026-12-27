@@ -211,6 +211,17 @@ int main(int argc, char** argv) {
     if (!notice.parse(std::getenv("C3_NEXT_VERSION"), notes)) return 7;
     statusScreenUpdateConfirm(notice, 30);
     savePanel(out_dir + "/confirm.bmp");
+    if (std::getenv("C3_TEST_COUNTDOWN")) {
+      // A sentinel outside the timer catches accidental full-screen clears.
+      tft.drawPixel(180, 180, 0xffff);
+      statusScreenUpdateCountdown(10);
+      statusScreenUpdateCountdown(9);
+      if (tft.readPixel(180, 180) != 0xffff) return 8;
+      savePanel(out_dir + "/tick.bmp");
+      statusScreenUpdateConfirm(notice, 9);
+      tft.drawPixel(180, 180, 0xffff);
+      savePanel(out_dir + "/fresh.bmp");
+    }
   }
   statusScreenPortal(services::device::setupApName());
   savePanel(out_dir + "/status_portal.bmp");

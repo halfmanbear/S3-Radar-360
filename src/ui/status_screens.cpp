@@ -324,7 +324,20 @@ void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned 
   for (int i = 0; i < 4; ++i)
     line(158 + 24*i, notice.lines[i], config::kTextOnBlack, UiFont::kCardinal20);
   line(274, "TAP TO INSTALL", kAmber, UiFont::kBody22);
+  statusScreenUpdateCountdown(seconds);
+}
+
+void statusScreenUpdateCountdown(unsigned seconds) {
+  auto& screen = displayCanvas();
+  // The RD03 draws directly to the panel. Clear only the old timer, including
+  // the extra digit when crossing from 10 to 9 seconds.
+  screen.fillRect(kCenterX - 48, 291, 96, 24, config::kColorBlack);
+  screen.setTextDatum(textdatum_t::middle_center);
+  screen.setTextSize(1);
+  screen.setFont(uiFont(UiFont::kMedium16));
+  screen.setTextColor(kColorDim, config::kColorBlack);
+  char buf[16];
   snprintf(buf, sizeof(buf), "%u sec", seconds);
-  line(303, buf, kColorDim, UiFont::kMedium16);
+  screen.drawString(buf, kCenterX, 303);
   displayPresent();
 }

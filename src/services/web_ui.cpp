@@ -746,6 +746,7 @@ void pollUpdateTimeout() {
 }
 
 const update::Notice& selection() { return selected; }
+uint32_t updateArmedAt() { return s_armed_at; }
 unsigned secondsLeft() { return (30000 - std::min<uint32_t>(30000, millis() - s_armed_at) + 999) / 1000; }
 
 bool updateAwaitingTap() { return authorizationCurrent() && !s_confirmed; }

@@ -9,6 +9,7 @@ void statusScreenConnectFailed();
 void statusScreenWifiReset();
 #include "services/update_notice.h"
 void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned seconds);
+void statusScreenUpdateCountdown(unsigned seconds);
 
 /** Saved-network connect animation (call Tick until connect finishes). */
 void statusScreenConnectingBegin(const char* ssid);

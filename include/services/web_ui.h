@@ -20,6 +20,7 @@ bool updateInProgress();
 void pollUpdateTimeout();
 bool updateAwaitingTap();
 const update::Notice& selection();
+uint32_t updateArmedAt();
 unsigned secondsLeft();
 bool consumeUpdateTap(uint32_t pressed, uint32_t held);
 /** True after a successful firmware upload: restart the device. */
