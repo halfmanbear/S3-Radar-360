@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "services/crash_trace.h"
 #include "services/forecast.h"
 #include "services/route.h"
 #include "services/weather_sampling.h"
@@ -176,7 +177,11 @@ bool fetchFrame(const Request& request, const Sampling& sample, const char* host
       char url[210];
       snprintf(url, sizeof(url), "%s%s/256/%d/%d/%d/2/1_1.png", host,
                frame.path, sample.zoom, tx, ty);
-      if (!get(url, kBodyCapacity - 1, request, frame.time, latest) || !decodeTile()) return false;
+      trace::mark(trace::kWeather, trace::kWeatherTile);
+      if (!get(url, kBodyCapacity - 1, request, frame.time, latest)) return false;
+      trace::mark(trace::kWeather, trace::kWeatherDecode);
+      if (!decodeTile()) return false;
+      vTaskDelay(1);  // a tile decode is pure CPU; let the rest of core 0 run
       for (int y = row; y < kSide && sample.y[y] >= 0 && sample.y[y] / kTile == ty; ++y) {
         const int source_row = (sample.y[y] % kTile) * kTile;
         for (int x = col; x < end; ++x) {
@@ -212,6 +217,7 @@ void worker(void*) {
       }
       if (!next_timeline || int32_t(now - next_timeline) >= 0) {
         Entry fresh[kHistory]{};
+        trace::mark(trace::kWeather, trace::kWeatherTimeline);
         const size_t n = fetchTimeline(request, fresh, host);
         if (!n && !wanted(request, 0, 0)) continue;
         if (n) {
@@ -274,9 +280,11 @@ void worker(void*) {
     last_mode = request.mode;
     was_online = active;
     if (request.online) {
+      trace::mark(trace::kWeather, trace::kWeatherPolls);
       route::poll();
       forecast::poll();
     }
+    trace::mark(trace::kWeather, trace::kWeatherSleep);
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
   }
 }
@@ -303,7 +311,10 @@ void init() {
   s_display = at + kPixels;
   s_tile = at + 2 * kPixels;
   s_body = reinterpret_cast<uint8_t*>(s_tile + kTile * kTile);
-  if (xTaskCreatePinnedToCore(worker, "weather", 12288, nullptr, 1, &s_task, 0) != pdPASS) {
+  // Idle priority, like the ADS-B task: together their TLS handshakes and
+  // decoding could otherwise keep core 0's idle task (and its watchdog) out.
+  if (xTaskCreatePinnedToCore(worker, "weather", 12288, nullptr, tskIDLE_PRIORITY, &s_task,
+                              0) != pdPASS) {
     vSemaphoreDelete(s_lock);
     s_lock = nullptr;
     free(memory);

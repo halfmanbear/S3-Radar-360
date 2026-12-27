@@ -1,5 +1,6 @@
 #include "ui/radar_range.h"
 
+#include "config.h"
 #include "ui/map_layer.h"
 #include "ui/radar_theme.h"
 
@@ -157,6 +158,13 @@ float fetchRadiusKm() {
   const float screen_r_px =
       static_cast<float>(kCenterX - kBeyondRingScreenMarginPx);
   return outer_km * (screen_r_px / static_cast<float>(kGridOuterRadius));
+}
+
+unsigned long fetchIntervalMs() {
+  const float outer_km = rangeCurrent().outer_km;
+  if (outer_km > 100.0f) return 15000;  // 200 km
+  if (outer_km > 40.0f) return 10000;   // 50 and 100 km
+  return config::kAdsbFetchIntervalMs;
 }
 
 bool useMiles() { return s_use_miles; }

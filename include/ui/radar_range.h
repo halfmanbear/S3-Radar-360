@@ -66,6 +66,11 @@ const RangePreset& rangeCurrent();
 uint8_t rangeIndex();
 /** ADSB fetch radius (km): scaled to screen edge so beyond-ring dots have data. */
 float fetchRadiusKm();
+/**
+ * Time between feed requests. The wide ranges bring replies of up to ~150 KB,
+ * so they are fetched less often; aircraft move smoothly in between anyway.
+ */
+unsigned long fetchIntervalMs();
 
 bool useMiles();
 bool showRunways();

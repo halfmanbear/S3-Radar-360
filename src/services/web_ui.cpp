@@ -15,6 +15,7 @@
 #include "hardware/display.h"
 #include "services/adsb_client.h"
 #include "services/boot_guard.h"
+#include "services/crash_trace.h"
 #include "services/device_settings.h"
 #include "services/weather.h"
 #include "services/map_store.h"
@@ -201,6 +202,20 @@ void handleState() {
   const adsb::FetchStats feed = adsb::stats();
   JsonObject h = doc["health"].to<JsonObject>();
   h["reset"] = boot::resetReason();
+  h["reset_code"] = static_cast<int>(esp_reset_reason());
+  const trace::Record& prev_run = trace::previous();
+  if (prev_run.valid) {
+    // Where each task was when the previous run ended (see crash_trace.h).
+    JsonObject t = h["last_run"].to<JsonObject>();
+    t["uptime_ms"] = prev_run.uptime_ms;
+    t["idle0_age_ms"] = prev_run.idle0_age_ms;
+    static const char* const kNames[] = {"loop", "adsb", "weather"};
+    for (int i = 0; i < trace::kTaskCount; ++i) {
+      JsonArray a = t[kNames[i]].to<JsonArray>();
+      a.add(prev_run.step[i]);
+      a.add(prev_run.age_ms[i]);
+    }
+  }
   h["streak"] = boot::crashStreak();
   h["safe"] = boot::safeMode();
   h["no_fetch"] = boot::skipFetch();
@@ -686,7 +701,7 @@ bool consumeUpdateTap(uint32_t pressed, uint32_t held) {
   return true;
 }
 
-bool updateInProgress() { return update::busy(); }
+bool updateInProgress() { return update::busy() || s_upload_active; }
 
 bool rebootPending() { return s_reboot_pending || update::restartReady(); }
 

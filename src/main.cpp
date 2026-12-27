@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "config.h"
+#include "services/crash_trace.h"
 #include "hardware/display.h"
 #include "services/adsb_client.h"
 #include "services/boot_guard.h"
@@ -226,7 +227,8 @@ void adsbFetchTask(void*) {
       services::adsb::fetchUpdate();
     }
     // Sleeps the poll interval, or wakes early when a setting changed.
-    services::adsb::waitForNextFetch(config::kAdsbFetchIntervalMs);
+    services::trace::mark(services::trace::kAdsb, services::trace::kAdsbWait);
+    services::adsb::waitForNextFetch(ui::radar::fetchIntervalMs());
   }
 }
 
@@ -241,6 +243,7 @@ void setup() {
   if (psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, free);
 #endif
 
+  services::trace::begin();
   services::boot::begin();
   bootButtonInit();
   services::device::init();
@@ -277,18 +280,27 @@ void setup() {
   // away from the render loop on core 1; the C3 has a single core.
   g_fetch_paused.store(services::boot::skipFetch());
   if (!services::adsb::initFetchSettings() ||
-      xTaskCreatePinnedToCore(adsbFetchTask, "adsb", 16384, nullptr, 1, nullptr, 0) != pdPASS) {
+      // Idle priority: a long parse then shares core 0 with the idle task
+      // instead of starving it, which the watchdog would take for a freeze.
+      xTaskCreatePinnedToCore(adsbFetchTask, "adsb", 16384, nullptr, tskIDLE_PRIORITY,
+                              nullptr, 0) != pdPASS) {
     Serial.println("Unable to start ADS-B task");
   }
 }
 
 void loop() {
+  using namespace services::trace;
   services::boot::loop();
+  mark(kLoop, kLoopButton);
   handleBootButton();
   autoSwitchPages();
+  mark(kLoop, kLoopWifi);
   wifiLoop();
+  mark(kLoop, kLoopWeather);
   updateWeatherRequest();
+  mark(kLoop, kLoopFetchSync);
   services::adsb::syncFetchSettings();
+  mark(kLoop, kLoopRender);
   services::web::pollUpdateTimeout();
   g_fetch_paused.store(services::boot::skipFetch());
   static bool showing_update_prompt = false;
@@ -357,6 +369,7 @@ void loop() {
     }
   }
 
+  mark(kLoop, kLoopIdle);
 #ifdef RADAR_RETAINED
   if (ui::displayStats().retained && g_radar_visible) {
     const auto elapsed = millis() - g_last_redraw_ms;

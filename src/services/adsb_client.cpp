@@ -21,6 +21,7 @@
 
 #include "config.h"
 #include "services/adsb_store.h"
+#include "services/crash_trace.h"
 #include "services/adsb_response.h"
 #include "services/http_body_framing.h"
 
@@ -163,6 +164,14 @@ class PollingSocketSource {
         const int read_bytes = stream_->readBytes(buffer_, to_read);
         if (read_bytes > 0) {
           len_ = static_cast<size_t>(read_bytes);
+          // A big reply can arrive faster than it parses, so this loop may
+          // never wait. Pause briefly every few KB so the other core-0 tasks
+          // (weather, Wi-Fi) and the idle task's watchdog get their turn.
+          since_yield_ += len_;
+          if (since_yield_ >= kYieldEveryBytes) {
+            since_yield_ = 0;
+            vTaskDelay(1);
+          }
           return true;
         }
       }
@@ -177,9 +186,11 @@ class PollingSocketSource {
   HTTPClient* http_;
   WiFiClient* stream_;
   unsigned long started_;
+  static constexpr size_t kYieldEveryBytes = 4096;
   char buffer_[512];
   size_t pos_ = 0;
   size_t len_ = 0;
+  size_t since_yield_ = 0;
 };
 
 using BodyReader = services::http::BodyFramer<PollingSocketSource>;
@@ -263,6 +274,7 @@ namespace {
 
 bool fetchFrom(const Source& src, const Query& query) {
   s_last_status = 0;
+  trace::mark(trace::kAdsb, trace::kAdsbRequest);
   char url[160];
   formatFeedUrl(url, sizeof(url), src.prefix, src.lon_sep, src.dist_sep,
                 query.lat, query.lon, query.radius);
@@ -309,6 +321,7 @@ bool fetchFrom(const Source& src, const Query& query) {
           ? services::http::BodyFraming::kChunked
           : services::http::BodyFraming::kIdentity;
 
+  trace::mark(trace::kAdsb, trace::kAdsbParse);
   PollingSocketSource source(http, *stream, millis());
   BodyReader body(source, framing, http.getSize());
 #if defined(BOARD_HAS_PSRAM)
@@ -337,6 +350,7 @@ bool fetchFrom(const Source& src, const Query& query) {
   // Parse into a private buffer, then publish atomically so a reader on
   // another thread never sees a half-updated list. Static: only the single
   // fetch task calls this, and it keeps ~6 KB off that task's stack.
+  trace::mark(trace::kAdsb, trace::kAdsbPublish);
   static Aircraft parsed[kMaxAircraft];
   const JsonArray aircraft = doc["ac"].as<JsonArray>();
   if (!validFeedResponse(doc)) {
