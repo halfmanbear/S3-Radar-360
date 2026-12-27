@@ -102,6 +102,8 @@ constexpr unsigned long kBootRangeRepeatMs = 1000UL;
 constexpr unsigned long kBootTapMaxMs = 700UL;
 /** Ignore BOOT taps shorter than this (debounce). */
 constexpr unsigned long kBootTapMinMs = 40UL;
+/** After any button use, automatic page switching waits this long. */
+constexpr unsigned long kAutoSwitchPauseMs = 120000UL;
 
 // --- Display: GC9B72 2.1" round 360x360 (SPI) ---
 constexpr uint8_t kDisplayPwmChannel = 0;

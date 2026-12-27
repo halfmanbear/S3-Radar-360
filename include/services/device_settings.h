@@ -49,6 +49,13 @@ bool showSweep();
 void setShowSweep(bool on);
 bool showClock();
 void setShowClock(bool on);
+/**
+ * Automatic page switching: seconds to stay on the radar / weather page before
+ * switching to the other. 0 = stay. Saved as 0 or 10..3600.
+ */
+uint16_t autoFlightSeconds();
+uint16_t autoWeatherSeconds();
+void setAutoSeconds(bool weather_page, long seconds);
 bool ukTimezone();
 void setUkTimezone(bool uk);
 

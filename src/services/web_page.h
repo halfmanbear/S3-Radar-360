@@ -145,6 +145,8 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <div class="row"><div>Brightness</div>
   <input type="range" id="brightness" min="5" max="255"></div>
  <div class="row" id="weatherrow" style="display:none"><div>Show latest weather<small>Double-tap the radar button within 300 ms to switch pages. Weather data by <a href="https://www.rainviewer.com/">RainViewer</a>.</small></div><label class="sw"><input type="checkbox" data-k="weather"><span></span></label></div>
+ <div class="row autorow" style="display:none"><div><label for="auto_flight_s">Radar page, then weather</label><small>Switch pages by themselves. Pauses for 2 minutes after the button is used.</small></div><select id="auto_flight_s"><option value="0">Stay</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option></select></div>
+ <div class="row autorow" style="display:none"><label for="auto_weather_s">Weather page, then radar</label><select id="auto_weather_s"><option value="0">Stay</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option></select></div>
  <div class="row"><label for="sweep">Radar sweep</label><label class="sw"><input type="checkbox" id="sweep" data-k="sweep"><span></span></label></div>
  <div class="row"><label for="clock">Clock</label><label class="sw"><input type="checkbox" id="clock" data-k="clock"><span></span></label></div>
  <div class="row"><label for="timezone">Timezone</label><select id="timezone"><option value="utc">UTC</option><option value="uk">UK (GMT/BST)</option></select></div>
@@ -249,7 +251,8 @@ function fill(s){
     if(i===s.range)b.className='on';b.onclick=()=>post({range:i}).then(load).then(()=>shot(300));box.appendChild(b)});
   document.querySelectorAll('input[data-k]').forEach(c=>c.checked=!!s[c.dataset.k]);
   $('weatherrow').style.display=s.weatherCapable?'flex':'none';
-  for(const k of['lat','lon','port','brightness','rotation','name','timezone'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
+  for(const r of document.querySelectorAll('.autorow'))r.style.display=s.weatherCapable?'flex':'none';
+  for(const k of['lat','lon','port','brightness','rotation','name','timezone','auto_flight_s','auto_weather_s'])if(!dirty.has(k)&&document.activeElement!==$(k))$(k).value=s[k];
 }
 async function load(){try{fill(await(await fetch('/api/state')).json())}catch(e){$('stat').textContent='device not responding'}}
 // Live view: pictures are drawn on a canvas, so the last one stays up while
@@ -320,6 +323,8 @@ document.querySelectorAll('input[data-k]').forEach(c=>c.onchange=()=>
   post({[c.dataset.k]:c.checked?1:0}).then(load).then(()=>shot(300)));
 $('brightness').onchange=e=>post({brightness:e.target.value});
 $('timezone').onchange=e=>post({timezone:e.target.value});
+$('auto_flight_s').onchange=e=>post({auto_flight_s:e.target.value});
+$('auto_weather_s').onchange=e=>post({auto_weather_s:e.target.value});
 $('rotation').onchange=e=>post({rotation:e.target.value});
 // Boxes the user has typed in but not saved yet: the 5-second refresh must
 // not overwrite them.

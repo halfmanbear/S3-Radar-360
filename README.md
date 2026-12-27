@@ -205,7 +205,7 @@ Once the radar is on your network, scan the QR code or open the address shown on
 | Map | Download or remove a map, and a switch for each layer |
 | Location | Where the radar is centred, and your saved locations |
 | Colours | Theme picker and the custom colour editor |
-| Screen | Brightness, weather overlay, radar sweep, clock and timezone, rotation and an invert-colours fix |
+| Screen | Brightness, weather overlay, automatic page switching, radar sweep, clock and timezone, rotation and an invert-colours fix |
 | Network | Device name and web server port, plus links to Wi-Fi setup and device info |
 | Device health | How the device is doing |
 | Firmware update | The installed version, checking GitHub for a newer one, and installing it or an uploaded `.pru` file |
@@ -278,7 +278,7 @@ Under **Screen**:
 - **Clock** is on by default and shows `--:--` until the time is known.
 - **Timezone** is UTC by default, or UK with automatic GMT/BST.
 
-Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone, and says `Latest` on the newest frame or how many minutes older the shown frame is (`-40 min`). Double-tap again to return to the aircraft. Both views share the range, so holding the button changes it on either.
+Double-tap the button to open the weather page. It downloads up to seven rain frames from the last hour, shows the newest while the rest arrive, then plays them oldest first and holds the newest a little longer. The `Rain HH:MM` label uses the clock's timezone, and says `Latest` on the newest frame or how many minutes older the shown frame is (`-40 min`). Double-tap again to return to the aircraft. To switch by themselves, set **Radar page, then weather** and **Weather page, then radar** under Screen: each is how long to stay on that page (or **Stay**), so the radar can cycle both ways or just return from the weather after a while. Switching waits 2 minutes after any button use, and while an aircraft card is open. Both views share the range, so holding the button changes it on either.
 
 On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F and speeds in mph when **miles** is chosen, otherwise °C and km/h.
 
@@ -489,6 +489,7 @@ Fields accepted by `/api/settings`:
 | `custom`, `custom_alt` | Fourteen `RRGGBB` values separated by commas; colour by altitude 0 or 1 |
 | `brightness`, `rotation`, `invert` | 5–255; 0–3 quarter turns; 0 or 1 |
 | `weather`, `sweep`, `clock` | 0 or 1 |
+| `auto_flight_s`, `auto_weather_s` | Seconds on the radar / weather page before switching to the other; 0 stays (10–3600) |
 | `timezone` | `utc` or `uk` |
 | `name`, `port` | Device name; web server port |
 

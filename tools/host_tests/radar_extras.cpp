@@ -28,6 +28,13 @@ int main() {
   assert(services::extras::shortPress(40, 40, 6000));
   assert(services::extras::shortPress(1500, 40, 6000));
   assert(!services::extras::shortPress(6000, 40, 6000));
+  using services::extras::autoSwitchDue;
+  assert(!autoSwitchDue(100000, 0, 0, 0, 120000));        // 0 = stay
+  assert(!autoSwitchDue(29999, 0, 30, 0, 120000));
+  assert(autoSwitchDue(30000, 0, 30, 0, 120000));
+  assert(!autoSwitchDue(200000, 0, 30, 100000, 120000));  // paused by the button
+  assert(autoSwitchDue(220000, 0, 30, 100000, 120000));
+  assert(autoSwitchDue(5000, 4294960000u, 10, 0, 120000));  // millis() wrap
   assert(services::extras::holdSteps(1499, 1500, 1000) == 0);
   assert(services::extras::holdSteps(1500, 1500, 1000) == 1);
   assert(services::extras::holdSteps(2499, 1500, 1000) == 1);

@@ -93,6 +93,8 @@ bool s_weather = false;
 bool s_sweep = false;
 bool s_clock = true;
 bool s_uk = false;
+uint16_t s_auto_flight = 0;
+uint16_t s_auto_weather = 0;
 
 void applyTimezone() {
   setenv("TZ", extras::timezoneRule(s_uk), 1);
@@ -142,6 +144,8 @@ void init() {
   s_sweep = prefs.getBool("sweep", false);
   s_clock = prefs.getBool("clock", true);
   s_uk = prefs.getBool("ukTZ", false);
+  s_auto_flight = prefs.getUShort("autoFl", 0);
+  s_auto_weather = prefs.getUShort("autoWx", 0);
   applyTimezone();
   prefs.end();
 }
@@ -256,6 +260,16 @@ bool showSweep() { return s_sweep; }
 void setShowSweep(bool on) { saveToggle(s_sweep, on, "sweep"); }
 bool showClock() { return s_clock; }
 void setShowClock(bool on) { saveToggle(s_clock, on, "clock"); }
+uint16_t autoFlightSeconds() { return s_auto_flight; }
+uint16_t autoWeatherSeconds() { return s_auto_weather; }
+void setAutoSeconds(bool weather_page, long seconds) {
+  const uint16_t value = seconds <= 0 ? 0 : static_cast<uint16_t>(seconds < 10 ? 10 : seconds > 3600 ? 3600 : seconds);
+  uint16_t& stored = weather_page ? s_auto_weather : s_auto_flight;
+  if (stored == value) return;
+  stored = value;
+  const char* key = weather_page ? "autoWx" : "autoFl";
+  withPrefs([key, value](Preferences& p) { p.putUShort(key, value); });
+}
 bool ukTimezone() { return s_uk; }
 void setUkTimezone(bool uk) {
   saveToggle(s_uk, uk, "ukTZ");
@@ -268,6 +282,7 @@ void reset() {
   s_sweep = false;
   s_clock = true;
   s_uk = false;
+  s_auto_flight = s_auto_weather = 0;
   applyTimezone();
   s_port = config::kDefaultHttpPort;
   s_brightness = 255;

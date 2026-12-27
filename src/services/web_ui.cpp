@@ -170,6 +170,8 @@ void handleState() {
   doc["weather"] = device::showWeather();
   doc["sweep"] = device::showSweep();
   doc["clock"] = device::showClock();
+  doc["auto_flight_s"] = device::autoFlightSeconds();
+  doc["auto_weather_s"] = device::autoWeatherSeconds();
   doc["timezone"] = device::ukTimezone() ? "uk" : "utc";
   doc["brightness"] = device::brightness();
   doc["rotation"] = device::rotation();
@@ -387,6 +389,8 @@ void handleSettings() {
   if (srv.hasArg("weather") && weather::available()) device::setShowWeather(srv.arg("weather") == "1");
   if (srv.hasArg("sweep")) device::setShowSweep(srv.arg("sweep") == "1");
   if (srv.hasArg("clock")) device::setShowClock(srv.arg("clock") == "1");
+  if (srv.hasArg("auto_flight_s")) device::setAutoSeconds(false, srv.arg("auto_flight_s").toInt());
+  if (srv.hasArg("auto_weather_s")) device::setAutoSeconds(true, srv.arg("auto_weather_s").toInt());
   if (srv.hasArg("timezone")) device::setUkTimezone(srv.arg("timezone") == "uk");
   if (srv.hasArg("brightness")) {
     device::setBrightness(srv.arg("brightness").toInt());

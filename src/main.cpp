@@ -45,6 +45,9 @@ void* tlsCalloc(size_t count, size_t size) {
 
 bool g_radar_visible = false;
 bool g_weather_page = false;
+/** When the current page was shown, and when the button was last used. */
+uint32_t g_page_since_ms = 0;
+uint32_t g_button_ms = 0;
 services::extras::Taps g_taps;
 
 void updateWeatherRequest() {
@@ -129,17 +132,36 @@ void redrawAfterAction(uint32_t recognized) {
   }
 }
 
+void showWeatherPage(bool on) {
+  g_weather_page = on;
+  g_page_since_ms = millis();
+  ui::radarDisplaySetWeatherPage(on);
+  updateWeatherRequest();
+}
+
 void applyTap(services::extras::TapAction action) {
   using services::extras::TapAction;
   if (action != TapAction::Select && action != TapAction::Page) return;
   if (!g_radar_visible) return;
   const uint32_t recognized = micros();
   if (action == TapAction::Select) ui::radarDisplaySelectNext();
-  if (action == TapAction::Page) {
-    g_weather_page = !g_weather_page;
-    ui::radarDisplaySetWeatherPage(g_weather_page);
-    updateWeatherRequest();
+  if (action == TapAction::Page) showWeatherPage(!g_weather_page);
+  redrawAfterAction(recognized);
+}
+
+/** Switch pages by themselves, as set on the web page. */
+void autoSwitchPages() {
+  if (!g_radar_visible || g_info_screen_until_ms || !services::weather::available() ||
+      WiFi.status() != WL_CONNECTED || ui::radarDisplayCardOpen()) {
+    g_page_since_ms = millis();  // count from when the page can switch
+    return;
   }
+  const uint32_t dwell = g_weather_page ? services::device::autoWeatherSeconds()
+                                        : services::device::autoFlightSeconds();
+  if (!services::extras::autoSwitchDue(millis(), g_page_since_ms, dwell, g_button_ms,
+                                       config::kAutoSwitchPauseMs)) return;
+  const uint32_t recognized = micros();
+  showWeatherPage(!g_weather_page);
   redrawAfterAction(recognized);
 }
 
@@ -165,11 +187,13 @@ void handleBootButton() {
   uint32_t released = 0;
   uint32_t held = 0;
   // While held, the range steps on its own: first after 1.5 s, then each second.
+  if (bootButtonHeld(held)) g_button_ms = millis() ? millis() : 1;
   if (bootButtonHeld(held) && !g_info_screen_until_ms &&
       !services::web::updateAwaitingTap() && held < config::kBootResetHoldMs) {
     stepRangeForHold(held);
   }
   while (bootButtonConsumeTap(released, held)) {
+    g_button_ms = millis() ? millis() : 1;
     if (services::web::consumeUpdateTap(released - held, held)) {
       g_taps.pending = false;
       continue;
@@ -261,6 +285,7 @@ void setup() {
 void loop() {
   services::boot::loop();
   handleBootButton();
+  autoSwitchPages();
   wifiLoop();
   updateWeatherRequest();
   services::adsb::syncFetchSettings();

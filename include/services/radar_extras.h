@@ -34,6 +34,16 @@ struct Taps {
   }
 };
 
+/**
+ * Automatic page switching is due: the page has been shown for `dwell_s`
+ * (0 = stay) and the button has not been used for `pause_ms`.
+ */
+inline bool autoSwitchDue(uint32_t now, uint32_t page_since, uint32_t dwell_s,
+                          uint32_t button_ms, uint32_t pause_ms) {
+  if (!dwell_s || now - page_since < dwell_s * 1000u) return false;
+  return !button_ms || now - button_ms >= pause_ms;
+}
+
 /** Range steps a hold has earned: one at `first`, then one every `repeat`. */
 inline uint32_t holdSteps(uint32_t held, uint32_t first, uint32_t repeat) {
   return held < first ? 0 : 1 + (held - first) / repeat;
