@@ -1,6 +1,9 @@
 #include "ui/map_layer.h"
 
 #include <algorithm>
+#ifndef PLANE_RADAR_HOST
+#include <esp_heap_caps.h>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -100,13 +103,13 @@ canvas::LineStyle styleFor(uint8_t layer) {
   const theme::Palette& pal = theme::palette();
   switch (layer) {
     case kLayerCoast:
-      return {pal.coast, 26, false};
+      return {pal.coast, static_cast<uint8_t>(s_world ? 32 : 26), false};
     case kLayerLake:
-      return {pal.lake, 22, false};
+      return {pal.lake, static_cast<uint8_t>(s_world ? 31 : 22), false};
     case kLayerRiver:
       return {pal.river, 22, false};
     case kLayerBorder:
-      return {pal.border, 24, true};
+      return {pal.border, static_cast<uint8_t>(s_world ? 32 : 24), !s_world};
     case kLayerTrunk:
       return {pal.trunk, 20, false};
     case kLayerMotorway:
@@ -233,6 +236,41 @@ inline int worldY(int16_t lat) {
   return kCy - static_cast<int>(((lat - s_world_lat) * s_world_qy + 0x8000) >> 16);
 }
 
+// Vertical even-odd scan from the Arctic Ocean. Include crossings above
+// the viewport so an inland view with no visible coast still fills correctly.
+constexpr int side = radar::kSize;
+uint8_t* land = nullptr;
+void buildMask(int half_lon) {
+  namespace wm = data::world_map;
+  constexpr int bytes = side * side / 8;
+  if (!land) {
+#ifdef PLANE_RADAR_HOST
+    land = static_cast<uint8_t*>(malloc(bytes));
+#else
+    land = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
+  }
+  if (!land) return;
+  memset(land, 0, bytes);
+  for (size_t i = 0; i < wm::kLineCount; ++i) {
+    const auto& l = wm::kLines[i];
+    if (l.layer > kLayerLake || worldY(l.max_lat) >= side) continue;
+    int16_t left = l.min_lon - s_world_lon, right = l.max_lon - s_world_lon;
+    if (left <= right && (right < -half_lon || left > half_lon)) continue;
+    auto p = wm::kPoints + 2*l.first;
+    for (int j = 1; j < l.count; ++j, p += 2) {
+      int a = worldX(p[0]), b = worldX(p[2]);
+      if (abs(a-b) > 8*side) continue;
+      int top = worldY(p[1]), bottom = worldY(p[3]);
+      for (int x = std::max(0, std::min(a,b)); x < std::min(side, std::max(a,b)); ++x) {
+        int y = top + int(int64_t(bottom-top)*(x-a)/(b-a));
+        if (y < side) land[std::max(0,y)*(side/8)+x/8] ^= 1 << (x%8);
+      }
+    }
+  }
+  for (int i = side/8; i < bytes; ++i) land[i] ^= land[i-side/8];
+}
+
 void prepareWorld() {
   namespace wm = data::world_map;
   const float lat = static_cast<float>(services::location::lat());
@@ -248,6 +286,7 @@ void prepareWorld() {
   // Half the screen, in world units, with a margin.
   const int half_lat = static_cast<int>(kCx / px_per_unit) + 8;
   const int half_lon = static_cast<int>(kCx / (px_per_unit * cos_lat)) + 8;
+  if (s_toggles & kShowWater) buildMask(half_lon);
   for (size_t i = 0; i < wm::kLineCount; ++i) {
     const wm::Line& line = wm::kLines[i];
     if (!layerEnabled(line.layer, s_toggles)) continue;
@@ -308,13 +347,34 @@ void drawWorldRun(const data::world_map::Line& line) {
       continue;
     }
     int ax = px, ay = py, bx = x, by = y;
-    if (clipToScreen(ax, ay, bx, by)) canvas::thinLine(ax, ay, bx, by, style, kClipR);
+    if (clipToScreen(ax, ay, bx, by)) {
+      canvas::thinLine(ax, ay, bx, by, style, kClipR);
+      if (line.layer == kLayerBorder) {
+        int dx = abs(by-ay) > abs(bx-ax);
+        canvas::thinLine(ax+dx, ay+1-dx, bx+dx, by+1-dx, style, kClipR);
+      }
+    }
     px = x;
     py = y;
   }
 }
 
 }  // namespace
+
+void drawFill() {
+  if (!s_world || !land || !(s_toggles & kShowWater)) return;
+  const auto& p = theme::palette();
+  const uint16_t colors[] = {canvas::swap16(canvas::mix565(p.scope,p.coast,7)),
+                             canvas::swap16(canvas::mix565(p.scope,p.town_major,3))};
+  for (int y = canvas::s_by; y < canvas::s_by + canvas::kBandH; ++y) {
+    int dy = y-kCy;
+    if (abs(dy) > kClipR) continue;
+    int r = canvas::isqrt32(kClipR*kClipR-dy*dy);
+    auto row = canvas::s_px + (y-canvas::s_by)*side;
+    for (int x = kCx-r; x <= kCx+r; ++x)
+      row[x] = colors[(land[(y*side+x)/8] >> (x%8)) & 1];
+  }
+}
 
 bool worldMode() { return s_world; }
 
@@ -467,6 +527,10 @@ size_t collectLabels(LabelCandidate* out, size_t max_out) {
       const int dx = x - kCx;
       const int dy = y - kCy;
       if (dx * dx + dy * dy > limit * limit) continue;
+      bool near = false;
+      for (size_t j = 0; j < count; ++j)
+        near |= abs(out[j].x-x) < 84 && abs(out[j].y-y) < 38;
+      if (near || count >= 6) continue;
       LabelCandidate& c = out[count++];
       c.x = static_cast<int16_t>(x);
       c.y = static_cast<int16_t>(y);

@@ -300,12 +300,13 @@ void loop() {
   mark(kLoop, kLoopRender);
   services::web::pollUpdateTimeout();
   g_fetch_paused.store(services::boot::skipFetch());
-  static bool showing_update_prompt = false;
+  static unsigned showing_update_prompt = 0;
   if (services::web::updateAwaitingTap()) {
-    if (!showing_update_prompt) {
+    const unsigned seconds = services::web::secondsLeft();
+    if (seconds != showing_update_prompt) {
       ui::radarDisplayHidden();
-      statusScreenUpdateConfirm();
-      showing_update_prompt = true;
+      statusScreenUpdateConfirm(services::web::selection(), seconds);
+      showing_update_prompt = seconds;
       g_radar_visible = false;
       g_info_screen_until_ms = 0;
     }

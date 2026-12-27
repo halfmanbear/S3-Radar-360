@@ -62,6 +62,7 @@ input[type=file]{max-width:100%;color:var(--dim)}
 <div id="safe" style="display:none;flex-basis:100%;background:#4a3200;border:1px solid #ffbe46;border-radius:10px;padding:10px 12px">
  <b>Safe mode.</b> <span id="safetext"></span>
  <div class="acts"><button id="safemaps">Remove all maps</button><button class="pri" id="saferestart">Restart normally</button></div></div></header>
+<a id="fwalert" hidden href="#fwcard" style="grid-column:1/-1;color:#ffbe5f"></a>
 
 <div class="card">
  <h2>Display</h2>
@@ -208,6 +209,13 @@ async function post(o){
 }
 function fill(s){
   $('fwcard').hidden=!s.web_update;
+  $('fwalert').hidden=!s.update_version;
+  $('fwalert').textContent='Firmware '+s.update_version+' available · Review update';
+  if(!updating){
+    fwAvailable=!!s.update_version;
+    $('fwgo').disabled=!fwAvailable;
+    if(fwAvailable)$('latestver').textContent=s.update_version;
+  }
   st=s;
   document.title=s.name;$('title').textContent=s.name;
   $('hostinfo').textContent='Address: '+s.host+(s.port===80?'':':'+s.port);
@@ -550,7 +558,18 @@ $('fwcheck').onclick=()=>fwAction(async()=>{
   await fwPoll();
   return false
 });
-async function fwConfirm(method){
+async function fwConfirm(method,file){
+  if(file){
+    if(file.size<124||file.size>3145816)throw Error('Invalid package size');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const ascii=new TextDecoder('latin1');
+    const header=ascii.decode(bytes.slice(0,52)).split('\0');
+    if(header[0]!=='PRU1rd03')throw Error('Choose an RD03 .pru file');
+    const version=ascii.decode(bytes.slice(20,52)).split('\0')[0];
+    const digest=Array.from(bytes.slice(56,88),b=>b.toString(16).padStart(2,'0')).join('');
+    const notes=ascii.decode(bytes).match(/RD03NOTES\|[0-9.]+\|(?:[ -{}~]{1,24}\|){4}END/)?.[0]||'';
+    method+='&'+new URLSearchParams({version,digest,notes});
+  }
   const auth=await fwRequest('/arm?method='+method,'POST');
   const query='?token='+encodeURIComponent(auth.token);
   fwnote('Tap the radar button within 30 seconds to confirm');
@@ -586,7 +605,7 @@ $('fwupload').onclick=()=>{
   const file=$('fwfile').files[0];
   if(!file){fwnote('Choose a board update package first',true);return}
   fwAction(async()=>{
-    await fwUpload(file,await fwConfirm('file'));
+    await fwUpload(file,await fwConfirm('file',file));
     fwnote('Update installed. The radar is restarting…');
     setTimeout(()=>location.reload(),15000);
     return true

@@ -37,13 +37,22 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
+      - name: Check notes and README image freshness
+        run: |
+          python scripts/release_metadata.py
+          python scripts/update_readme_images.py --check
+
       - name: Build and merge
         run: |
           pio run -e rd03
           pio run -t merge -e rd03
 
       - name: Run firmware host tests
-        run: tools/host_tests/run.sh
+        run: |
+          tools/host_tests/run.sh
+          python tools/host_tests/display.py
+          version=$(python -c 'import json; print(json.load(open("release.json"))["version"])')
+          python scripts/package_update.py rd03 "$version" .pio/build/rd03/firmware.bin .pio/build/rd03/plane-radar-rd03.pru
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
@@ -51,6 +60,7 @@ jobs:
           name: s3-radar-360-firmware
           if-no-files-found: error
           path: |
+            .pio/build/*/plane-radar-rd03.pru
             .pio/build/*/firmware-merged.bin
             .pio/build/*/firmware.bin
             .pio/build/*/bootloader.bin

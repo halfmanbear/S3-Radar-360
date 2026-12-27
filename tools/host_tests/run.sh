@@ -20,3 +20,9 @@ c++ -std=c++17 -Iinclude tools/host_tests/adaptive_updates.cpp -o "$tmp/adaptive
 "$tmp/adaptive_updates"
 c++ -std=c++17 -DPLANE_RADAR_HOST -Iinclude -Itools/host_preview tools/host_tests/polish.cpp -o "$tmp/polish"
 "$tmp/polish"
+for test in update_notice weather_bench; do
+    c++ -O2 -std=c++17 -Iinclude "tools/host_tests/$test.cpp" -o "$tmp/$test"
+    "$tmp/$test"
+done
+python3 scripts/release_metadata.py >/dev/null
+python3 tools/host_tests/package.py

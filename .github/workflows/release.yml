@@ -50,6 +50,7 @@ jobs:
         run: |
           VERSION="$GITHUB_REF_NAME"
           mkdir -p dist
+          python scripts/release_metadata.py > notes.md
           # full = everything, for serial flashing at 0x0 (erases Wi-Fi and settings)
           cp .pio/build/rd03/firmware-merged.bin "dist/s3-radar-360-${VERSION}-rd03-full.bin"
           # The radar's update check looks for this name in the latest release.
@@ -63,6 +64,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          body_path: notes.md
           files: dist/*
           generate_release_notes: true
         env:

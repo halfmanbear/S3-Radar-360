@@ -2,9 +2,9 @@
 
 A live aircraft radar for the **[GeekMagic Radar 360 (RD03)](#install-the-firmware)**, the ready-made desk display with an ESP32-S3 and a 2.1" round 360×360 screen. It shows the planes around you, taken from free community ADS-B feeds, with the latest rain beneath them. No receiver or antenna needed — just Wi-Fi.
 
-![Radar display around London Heathrow: live traffic with the radar sweep and clock, the latest rain overlay, and police, air ambulance and military symbols at 5 km](docs/images/display-hero.png)
+![Simulated traffic, sweep and rain at 5 km near London Heathrow](docs/images/display-hero.png)
 
-*Rendered with the firmware's own drawing code (see [PC preview](#pc-preview)) from captured live traffic, a real RainViewer rain frame and an OpenStreetMap map. The police helicopter, air ambulance and military aircraft in the right-hand picture are simulated.*
+The [preview tools](#readme-images) render the firmware and web page using fixed example traffic, weather and device details. The local map uses a saved OpenStreetMap extract around London Heathrow. The wide views use the built-in Natural Earth data.
 
 S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork runs on the RD03 only, and adds:
 
@@ -13,10 +13,10 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 - Military, UK police and air ambulance symbols, and adaptive labels for busy skies.
 - An optional radar sweep and a clock.
 - QR codes to join the setup hotspot and to open the web page.
-- Firmware updates that check GitHub for a new release.
+- Daily GitHub release notifications. Every installation requires a physical tap.
 - A faster display mode that redraws only the parts of the screen that change.
 
-> **Status: beta.** The RD03 build runs on a test board, including browser updates, but has not finished its [acceptance checks](#status-of-the-rd03-build), so no RD03 release files are published yet: [build it from source](#build-from-source). If something misbehaves, see [Troubleshooting](#troubleshooting) and please open an issue.
+> **RD03 beta** · [Build from source](#build-from-source) and check the [hardware test status](#status-of-the-rd03-build). The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
 
 ## Contents
 
@@ -66,7 +66,7 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 | GeekMagic Radar 360 (RD03) | ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM), a 2.1" round GC9B72 360×360 screen and one function button. Tested with the stock **radar21en V0.4.41** firmware as the starting point. |
 | USB-C cable | Power |
 | 3.3 V USB-to-UART adapter and 4–5 jumper wires | Only for the first install, through the 6-pin **P1** header on the board. Later updates go through the web page. |
-| A computer with [PlatformIO](https://platformio.org/install/cli) and [esptool](https://docs.espressif.com/projects/esptool/) | To build and flash the firmware (`pip install esptool`) |
+| A computer with [PlatformIO](https://platformio.org/install/cli) and [esptool](https://docs.espressif.com/projects/esptool/) | To build and flash the firmware (the commands below use `python3 -m pip install "esptool>=4.5,<5"`) |
 
 ## Install the firmware
 
@@ -74,7 +74,7 @@ The first install goes over the serial header, once. The stock firmware's own we
 
 ### The P1 header
 
-Open the case to reach the 6-pin **P1** header. From left to right:
+Open the case to reach the 6-pin **P1** header. Identify pin 1 by GND and check the board markings before wiring.
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
@@ -90,7 +90,7 @@ Open the case to reach the 6-pin **P1** header. From left to right:
 
 - Power the board from **USB-C only**. Leave P1's 3.3V pin unconnected; never power it from the adapter as well.
 - The adapter must use **3.3 V** logic. A 5 V adapter can damage the ESP32-S3.
-- **Never** run `espefuse burn_*` commands. The board has no flash encryption or secure boot, and burning eFuses can't be undone.
+- **Never** run `espefuse burn_*` commands. Burning eFuses is irreversible.
 
 ### Download mode
 
@@ -100,7 +100,7 @@ Open the case to reach the 6-pin **P1** header. From left to right:
 
 ### 1. Back up the stock firmware
 
-Read the whole 16 MiB flash and check the copy. Keep it: it is the only way back to the stock firmware.
+Enter download mode, read the whole 16 MiB flash and verify the copy against the device. Re-enter download mode before each command if the board restarts. Keep it: it is the only way back to the stock firmware.
 
 ```bash
 esptool.py --chip esp32s3 --port PORT --baud 921600 read_flash 0 0x1000000 radar_full_16MB.bin
@@ -127,10 +127,11 @@ After that, updates go through the web page: see [Updating the firmware](#updati
 
 ### Going back to stock
 
-Enter download mode and restore the backup:
+Enter download mode and restore the verified 16 MiB backup from this specific board. This replaces both app slots, settings and maps.
 
 ```bash
 esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 radar_full_16MB.bin
+esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16MB.bin
 ```
 
 ### Serial log
@@ -150,7 +151,7 @@ With IO0 left unconnected, open the adapter's port at 115200 baud (for example `
 
 ## Reading the display
 
-![Radar at the 10 km range around London Heathrow: runways, and full tags in light traffic](docs/images/display-10km.png)
+![Radar at the 10 km range around London Heathrow: local roads, waterways, runways and simulated traffic](docs/images/display-10km.png)
 
 | On screen | Meaning |
 |---|---|
@@ -226,7 +227,9 @@ To save a spot, type a name and click **Save to list**. You can keep up to eight
 
 ### The map
 
-![Radar with an OpenStreetMap map at 25 km, 15 km and 10 km](docs/images/display-map.png)
+![Heathrow and west London at 25, 15 and 10 km with all seven local map layers enabled](docs/images/display-map.png)
+
+These views show the same [Heathrow map](tools/host_preview/fixtures/heathrow.c3mp) with all seven layers enabled and no aircraft. The reservoirs west of Heathrow and the Thames are visible at all three ranges. The extract contains no coastline or country or state borders. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), licensed under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
 
 1. Move the radar to where you want the map.
 2. Under **Map**, click **Download map for this location**. Your browser fetches about 40 km in every direction from OpenStreetMap, one layer at a time, shrinks it, and sends it to the radar. The browser needs internet access. It can take a few minutes, depending on how busy the OpenStreetMap servers are; when it finishes, the page reports how long the download and the transfer to the radar took.
@@ -251,7 +254,9 @@ Things to know:
 - Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
 - Deleting a map frees its space only once every map stored after it is also removed.
 
-At 50 km and beyond, the radar draws a simpler built-in map instead, with no download needed: coastlines, lakes and country borders from Natural Earth 1:50m, and cities of 150,000 people or more and capitals from Natural Earth 1:10m. The **Coastline and lakes**, **Borders** and **Town names** switches apply to it too.
+At **50, 100 and 200 km**, the built-in map uses simplified Natural Earth 1:50m coastlines, lakes and national borders. The renderer shades land and water in the current theme, draws boundaries over precipitation and limits labels to six spaced cities. Aircraft and their tags take priority. **Coastline and lakes** controls shading and water outlines. **Borders** and **Town names** work independently. Returning to 5–25 km restores your downloaded map.
+
+![Dover Strait at 50, 100 and 200 km in each of the five themes](docs/images/wide.png)
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
@@ -291,6 +296,8 @@ Double-tap the button to open the weather page. It downloads up to seven rain fr
 
 On the weather page, cards show the current conditions (temperature, feels-like, rain in the last 15 minutes, humidity), the wind with an arrow pointing where it blows, gusts, cloud cover, sea-level pressure in hPa and visibility, plus a 3-day forecast with highs, lows and chance of rain. A short press hides or shows the cards. The forecast is fetched every 15 minutes while the weather is in use. Temperatures are in °F when **miles** is chosen, otherwise °C; wind and gusts use the **Speed** setting.
 
+At 5–25 km the radar keeps the original tile detail. At 50–200 km it uses a reduced zoom for every frame, including the latest. A complete seven-frame pass needs at most 28 tile requests, excluding the timeline and retries. The radar keeps the last valid frame during a refresh, reuses cached frames and discards downloads for a previous range or location.
+
 Rain is drawn in RainViewer's colours. Snow is shown lavender (light) to violet (heavy), and the strongest cores (55 dBZ and up, usually hail) magenta.
 
 Rain radar by [RainViewer](https://www.rainviewer.com/). Conditions and forecast by [Open-Meteo](https://open-meteo.com/).
@@ -315,9 +322,15 @@ Switch on **Daylight theme by day** to draw Daylight from sunrise to sunset at t
 
 ### Updating the firmware
 
-Under **Firmware update**, choose **Check for updates** to compare the installed version with the latest stable release of this repository. If a package is available for your board, select **Install update**. Until RD03 releases are published, build the package yourself (see [Build from source](#build-from-source)), select it and choose **Upload update file**. Tap the radar button when the screen prompts for confirmation.
+![Amber update badge and the physical confirmation countdown, with illustrative version numbers](docs/images/update.png)
 
-The radar validates the board ID, app length and SHA-256 before selecting the inactive app slot. The new version confirms its boot once the display and the LAN web page or setup portal start; if it doesn't, the board goes back to the previous version. Updates preserve Wi-Fi, locations, display settings and maps.
+Once Wi-Fi connects, the radar checks the latest stable GitHub release. It repeats daily and retries failures after one minute, doubling the delay up to one hour. An amber **UPD** badge and a web banner indicate a newer RD03 package. Background checks only read release metadata.
+
+1. Open **Firmware update**. Choose **Install update** for the advertised release or select a trusted local `.pru` and choose **Upload update file**. **Check for updates** refreshes the listing manually.
+2. Review both versions and the highlights on the physical screen. Older packages may show **No release notes**. Tap the button within 30 seconds and leave the page open. Let the timer expire to cancel.
+3. Keep power connected through restart. The radar checks the selected GitHub asset or local file digest, board, version, size, app format and SHA-256 before selecting the new slot. The digest detects corruption but does not authenticate the author of a local file.
+
+The new app confirms boot once the display and LAN page or setup portal start. The rollback mechanism is intended to restore the previous app if verification fails. Keep a serial backup until you have tested recovery. Browser updates preserve Wi-Fi, locations, display settings and maps.
 
 ### Device health
 
@@ -360,16 +373,17 @@ The radar validates the board ID, app length and SHA-256 before selecting the in
 | Firmware update is refused | Choose the `.pru` package built for `rd03`, and tap the button when prompted |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
 | Screen stays black, with no start-up text at power-up | The display is not responding. Check the firmware was built for `rd03`; reflash over the [P1 header](#the-p1-header) if needed. |
-| Forgot the web port | Hold the button for 20 seconds to reset everything |
+| Forgot the web port | Hold the button for 20 seconds to clear settings and Wi-Fi. Stored maps remain. |
 
 For more detail, read the [serial log](#serial-log).
 
 ### Status of the RD03 build
 
-CI builds the RD03 firmware for inspection. A release tag makes a draft release with the RD03 files, which is published only after the build passes these checks on hardware:
+The completed items below reflect earlier board testing. This revision has been tested on the host only. See the [measurement report and board checklist](docs/performance.md). A release tag makes a draft release with the RD03 files, which is published only after the build passes these checks on hardware:
 
 - [x] Display alignment at web rotation 0°, function button, Wi-Fi, map upload and weather
 - [x] Browser update
+- [ ] Daily checks, tap timeout, package selection and wide-range playback on this revision
 - [ ] Cold boot, backlight and serial recovery
 - [ ] A complete browser update and rollback test
 
@@ -381,15 +395,18 @@ You need [PlatformIO](https://platformio.org/install/cli). The RD03 target is `r
 pio run -e rd03 -t merge
 ```
 
-This writes the full image for a serial install to `.pio/build/rd03/firmware-merged.bin`, and the app alone to `firmware.bin` next to it. To set the version, export `PLANE_RADAR_BUILD_VERSION` (such as `0.15.6`) before building. Then make a browser update package with the same version:
+The merged serial image is `.pio/build/rd03/firmware-merged.bin`. The app alone is `firmware.bin` alongside it. Each OTA slot holds 3 MiB. Keep the existing partition layout and the physical mounting correction in `include/config.h` so the web rotation starts at 0°.
+
+Set the stable version (up to 15 characters) and four ASCII highlights (up to 24 characters each) in [release.json](release.json) **before building**. The build embeds these in the app. Package that same app for the browser with Python 3.11 or newer.
 
 ```bash
-python3 scripts/package_update.py rd03 0.15.6 .pio/build/rd03/firmware.bin plane-radar-rd03.pru
+VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["version"])')
+python3 scripts/package_update.py rd03 "$VERSION" .pio/build/rd03/firmware.bin .pio/build/rd03/plane-radar-rd03.pru
 ```
 
-The `rd03` build uses the faster display mode, which keeps the last frame in PSRAM and sends only the parts of the screen that changed; **Device health** reports it next to the redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
+The RD03 retains the last frame in PSRAM and sends changed regions to the display. **Device health** reports the active mode and redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
 
-Pushing a tag such as `v1.0.0` makes GitHub Actions build the firmware and make a draft release with the full image, the update package and their SHA-256 sums. Radars see it only once the draft is published.
+GitHub Actions requires the release tag to match `v` plus the metadata version. It creates a draft with the highlights, serial image, `plane-radar-rd03.pru` and SHA-256 checksums. Radars see it only once the draft is published.
 
 ### Where things are
 
@@ -419,8 +436,8 @@ Pushing a tag such as `v1.0.0` makes GitHub Actions build the firmware and make 
 - On the RD03, the faster display mode keeps the previous frame and the static background in PSRAM, and sends only the tiles that changed. The map's lines are recorded once and replayed until the map, range or colours change.
 - Encrypted connections keep their buffers in PSRAM, which leaves internal memory free for the display's DMA buffers.
 - Per-pixel work (rings, lines, icons, blending) uses integers only. Aircraft icons are pre-rotated at build time.
-- Maps are prepared in the browser and read straight from flash.
-- The web page's screen copy re-draws the frame strip by strip into the network connection.
+- The browser prepares local maps for flash. Wide views cache a 16,200-byte land mask derived from the built-in shoreline rings.
+- The web page streams the retained frame. The fallback path redraws one strip at a time.
 
 ### Regenerating assets
 
@@ -437,6 +454,18 @@ python3 scripts/build_large_airports.py
 ```
 
 The embedded fonts are [Inter](https://rsms.me/inter/) Bold (SIL Open Font License).
+
+### README images
+
+Build the RD03 firmware once to populate `.pio/libdeps`. The preview uses Bash and C/C++17 compilers. On macOS install SDL2 and pkg-config (`brew install sdl2 pkg-config`). In a Python 3.11+ virtual environment run the following commands.
+
+```bash
+python3 -m pip install Pillow playwright==1.52.0
+python3 -m playwright install chromium
+python3 scripts/update_readme_images.py
+```
+
+Use `--force` to render everything, `--only weather` to limit generation to the weather examples, or `--check` for a read-only freshness check. CI compares input and output hashes in `docs/images/manifest.json` so it can detect stale or missing files without relying on identical system fonts across platforms. The generator builds the renderer once and serves the embedded page to Chromium using local fixtures. No radar or provider connection is needed.
 
 ### PC preview
 
@@ -473,16 +502,19 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 
 ### Web API
 
+Use the device on a trusted LAN. The settings page uses HTTP. Keep the token returned by the arm request for status polling and the subsequent installation. Send the install or upload request after `confirmed` becomes true and before the window expires.
+
 | Request | Purpose |
 |---|---|
-| `GET /api/state` | Settings, aircraft counts, alerts, saved locations, maps and health as JSON |
+| `GET /api/state` | Settings, aircraft counts, alerts, places, maps, health and `update_version` (empty when unavailable) |
+| `GET /api/state?profile=1` | Adds timing and stack samples under `health.profile` ([field definitions](docs/performance.md)) |
 | `POST /api/settings` | Form fields, any subset of those below |
 | `GET /screen.bmp` | The current screen as a 360×360 BMP |
-| `POST /api/map` | Upload a map file (multipart form); the format is described in `include/ui/map_layer.h` |
+| `POST /api/map?size=…` | Upload a map file (multipart form); the format is described in `include/ui/map_layer.h` |
 | `POST /api/map/delete` | Remove the map in use (or map number `i`, or every map with `all=1`) |
 | `POST /api/restart` | Restart and leave safe mode |
 | `POST /api/update/check` | Check the configured repository for a stable release |
-| `POST /api/update/arm?method=online\|file` | Request a short tap to authorize one installation |
+| `POST /api/update/arm?method=online\|file` | Returns a single-use token with a 30-second tap window. For `file`, include `version`, `digest` (64 lowercase hex characters from PRU1 bytes 56–87) and URL-encoded `notes` (embedded RD03NOTES record or empty) |
 | `GET /api/update/status?token=…` | Release, progress and confirmation state |
 | `POST /api/update/install?token=…` | Install a confirmed GitHub release |
 | `POST /api/update?token=…` | Stream a confirmed update package (multipart form) |

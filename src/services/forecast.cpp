@@ -1,3 +1,4 @@
+#include "services/performance.h"
 #include "services/forecast.h"
 
 #include <ArduinoJson.h>
@@ -115,6 +116,7 @@ esp_err_t onData(esp_http_client_event_t* event) {
 }
 
 bool fetch(float lat, float lon, Data* out) {
+  perf::Timer timer(perf::Forecast);
   if (!s_body) s_body = static_cast<char*>(heap_caps_malloc(kBodyLimit, MALLOC_CAP_SPIRAM));
   if (!s_body) return false;
   char url[420];

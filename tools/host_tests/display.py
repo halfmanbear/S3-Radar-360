@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
              (7, dict(C3_SWEEP="1", C3_MAP=str(chart))),
              (50, dict(C3_WEATHER="1", C3_SWEEP="1", C3_MAP=str(chart))),
              (12, dict(C3_MAP=str(chart), C3_THEME="2", C3_BRIGHTNESS="147"))]
+    for i in range(5):
+        cases.append((60+i, dict(C3_WEATHER="1", C3_THEME=str(i), C3_UPDATE="1")))
     for mode in ("original", "fast", "fallback"):
         if mode != "fallback":
             subprocess.run([preview / "build.sh"], check=True,
@@ -43,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 files.append(out / f"{step}.json")
                 files[-1].write_text(json.dumps(dict(ac=planes)))
             subprocess.run([preview / "host_preview", root / "data", out, "40.64",
-                            "-73.78", "1", "0", *files], env=dict(env, **options),
+                            "-73.78", str(4+(count-60)%3 if count>=60 else 1), "0", *files], env=dict(env, **options),
                            check=True)
             for name in ("radar", "radar_stream", "replay-0", "replay-1",
                          "replay-2", *(["weather"] if "C3_WEATHER" in options else [])):

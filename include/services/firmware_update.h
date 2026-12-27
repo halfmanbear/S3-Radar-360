@@ -1,5 +1,6 @@
 #pragma once
 
+#include "services/update_notice.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -18,7 +19,10 @@ const char* latest();
 const char* status();
 unsigned progress();
 
-bool beginUpload();
+void poll(bool online);
+bool transferring();
+const Notice& onlineNotice();
+bool beginUpload(const Notice& notice);
 bool writeUpload(const uint8_t* data, size_t size);
 bool finishUpload();
 void abortUpload();

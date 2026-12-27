@@ -1,3 +1,4 @@
+#include <chrono>
 // Renders the radar (and status screens) on a PC from a captured adsb.fi
 // response, using the same drawing code as the firmware. See build.sh.
 #include <Arduino.h>
@@ -204,6 +205,12 @@ int main(int argc, char** argv) {
   tft.init();
   tft.setTextWrap(false);
 
+  if (const char* notes = std::getenv("C3_NOTES")) {
+    services::update::Notice notice;
+    if (!notice.parse(std::getenv("C3_NEXT_VERSION"), notes)) return 7;
+    statusScreenUpdateConfirm(notice, 30);
+    savePanel(out_dir + "/confirm.bmp");
+  }
   statusScreenPortal(services::device::setupApName());
   savePanel(out_dir + "/status_portal.bmp");
   statusScreenConnectingBegin("MyHomeNetwork");
@@ -280,6 +287,16 @@ int main(int argc, char** argv) {
     for (int n = std::atoi(presses); n > 0; --n) ui::radarDisplaySelectNext();
   }
   ui::radarDisplayDraw();
+  if (std::getenv("C3_BENCH")) {
+    using Clock = std::chrono::steady_clock;
+    auto start = Clock::now();
+    for (int i = 0; i < 200; ++i) {
+      s_now += 5;
+      ui::radarDisplayDraw();
+    }
+    std::printf("draw_us %.2f\n", std::chrono::duration<double, std::micro>(
+        Clock::now() - start).count() / 200);
+  }
   savePanel(out_dir + "/radar.bmp");
   if (std::getenv("C3_CHECK_STATIC")) {
     ui::radarDisplayDraw();

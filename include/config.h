@@ -5,7 +5,7 @@
 #include <driver/gpio.h>
 
 #ifndef PLANE_RADAR_VERSION
-#define PLANE_RADAR_VERSION "0.15.0"
+#define PLANE_RADAR_VERSION "dev"
 #endif
 #ifndef PLANE_RADAR_RELEASE_REPO
 #define PLANE_RADAR_RELEASE_REPO "halfmanbear/S3-Radar-360"

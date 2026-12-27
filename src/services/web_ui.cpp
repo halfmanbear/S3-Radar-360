@@ -1,3 +1,5 @@
+#include "services/performance.h"
+namespace services::perf { Sample samples[Count]; }
 #include "services/web_ui.h"
 
 #include <Arduino.h>
@@ -67,7 +69,7 @@ enum class UpdateMethod { None, File, Online };
 UpdateMethod s_method = UpdateMethod::None;
 uint32_t s_token = 0;
 uint32_t s_armed_at = 0;
-constexpr uint32_t kConfirmWindowMs = 30000;
+update::Notice selected;
 bool s_confirmed = false;
 bool s_upload_active = false;
 bool s_upload_complete = false;
@@ -88,8 +90,10 @@ void handlePage() {
 }
 
 void handleState() {
+  perf::Timer timer(perf::State);
   JsonDocument doc;
   doc["version"] = config::kFirmwareVersion;
+  doc["update_version"] = update::downloadAvailable() ? update::latest() : "";
   doc["web_update"] = update::available();
   doc["ip"] = WiFi.localIP().toString();
   doc["name"] = device::name();
@@ -204,6 +208,20 @@ void handleState() {
   static const uint32_t fw_slot = ESP.getFreeSketchSpace();
   const adsb::FetchStats feed = adsb::stats();
   JsonObject h = doc["health"].to<JsonObject>();
+  if (s_server->hasArg("profile")) {
+    static const char* const names[] = {"feed_parse", "selection", "tile", "decode", "frame",
+                                        "forecast", "route", "release", "state", "settings"};
+    static_assert(sizeof(names)/sizeof(*names) == perf::Count, "Missing metric name");
+    auto profile = h["profile"].to<JsonObject>();
+    for (int i = 0; i < perf::Count; ++i) {
+      auto values = profile[names[i]].to<JsonArray>();
+      const auto& sample = perf::samples[i];
+      values.add(sample.calls.load());
+      values.add(sample.last_us.load());
+      values.add(sample.peak_us.load());
+      values.add(sample.stack_free.load());
+    }
+  }
   h["reset"] = boot::resetReason();
   h["reset_code"] = static_cast<int>(esp_reset_reason());
   const trace::Record& prev_run = trace::previous();
@@ -258,6 +276,7 @@ void handleState() {
   h["fw_slot"] = fw_slot;
 
   String out;
+  out.reserve(measureJson(doc));
   serializeJson(doc, out);
   noCache();
   s_server->send(200, "application/json", out);
@@ -275,6 +294,7 @@ void sendResult(bool ok, const char* error) {
     doc["error"] = error;
   }
   String out;
+  out.reserve(measureJson(doc));
   serializeJson(doc, out);
   noCache();
   s_server->send(ok ? 200 : 400, "application/json", out);
@@ -282,6 +302,7 @@ void sendResult(bool ok, const char* error) {
 
 /** Accepts any subset of the settings as form fields; applies them at once. */
 void handleSettings() {
+  perf::Timer timer(perf::Settings);
   WebServer& srv = *s_server;
   bool refetch = false;
   bool display_changed = false;
@@ -551,7 +572,7 @@ void handleMapUploadDone() {
 }
 
 bool authorizationCurrent() {
-  return s_method != UpdateMethod::None && millis() - s_armed_at < kConfirmWindowMs;
+  return s_method != UpdateMethod::None && update::withinWindow(millis(), s_armed_at);
 }
 
 bool validToken() {
@@ -578,6 +599,7 @@ void handleUpdateStatus() {
   doc["confirmed"] = validToken() && s_confirmed;
   doc["waiting"] = validToken() && !s_confirmed;
   String out;
+  out.reserve(measureJson(doc));
   serializeJson(doc, out);
   noCache();
   s_server->send(200, "application/json", out);
@@ -589,6 +611,19 @@ void handleUpdateArm() {
       authorizationCurrent() || (method == "online" && !update::downloadAvailable())) {
     sendResult(false, "Update unavailable or another request is pending");
     return;
+  }
+  if (method == "file") {
+    const String hex = s_server->arg("digest");
+    if (hex.length() != 64 || strspn(hex.c_str(), "0123456789abcdef") != 64 ||
+        !selected.parse(s_server->arg("version").c_str(), s_server->arg("notes").c_str())) {
+      sendResult(false, "Invalid package metadata");
+      return;
+    }
+    const auto nibble = [](char c) { return c <= '9' ? c-'0' : c-'a'+10; };
+    for (int i = 0; i < 32; ++i)
+      selected.digest[i] = (nibble(hex[i*2]) << 4) | nibble(hex[i*2+1]);
+  } else {
+    selected = update::onlineNotice();
   }
   bootButtonClearTaps();
   s_armed_at = millis();
@@ -610,7 +645,7 @@ void handleUpdateChunk() {
         s_upload_ok = false;
         break;
       }
-      s_upload_active = takeAuthorization(UpdateMethod::File) && update::beginUpload();
+      s_upload_active = takeAuthorization(UpdateMethod::File) && update::beginUpload(selected);
       s_upload_complete = false;
       s_upload_ok = s_upload_active;
       s_update_last_ms = millis();
@@ -700,8 +735,14 @@ void pollUpdateTimeout() {
     update::abortUpload();
     s_upload_active = s_upload_ok = s_upload_complete = false;
   }
-  if (!authorizationCurrent()) s_method = UpdateMethod::None;
+  if (!authorizationCurrent()) {
+    s_method = UpdateMethod::None;
+    update::poll(WiFi.status() == WL_CONNECTED && !s_upload_active && !s_reboot_pending);
+  }
 }
+
+const update::Notice& selection() { return selected; }
+unsigned secondsLeft() { return (30000 - std::min<uint32_t>(30000, millis() - s_armed_at) + 999) / 1000; }
 
 bool updateAwaitingTap() { return authorizationCurrent() && !s_confirmed; }
 
@@ -711,7 +752,7 @@ bool consumeUpdateTap(uint32_t pressed, uint32_t held) {
   return true;
 }
 
-bool updateInProgress() { return update::busy() || s_upload_active; }
+bool updateInProgress() { return update::transferring() || s_upload_active; }
 
 bool rebootPending() { return s_reboot_pending || update::restartReady(); }
 

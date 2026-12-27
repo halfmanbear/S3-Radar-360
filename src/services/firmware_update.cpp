@@ -1,3 +1,4 @@
+#include "services/performance.h"
 #include "services/firmware_update.h"
 #include "services/update_package.h"
 
@@ -11,6 +12,7 @@
 #include <atomic>
 
 #include "config.h"
+#include "release_notes.h"
 
 // The Arduino WiFiClientSecure library has a different header of the same name.
 extern "C" esp_err_t esp_crt_bundle_attach(void* config);
@@ -33,6 +35,9 @@ std::atomic<const char*> s_status{"Ready"};
 bool s_display_ready = false;
 char s_latest[32] = "";
 String s_download_url;
+Schedule schedule;
+Notice online;
+std::atomic<bool> transferring_now{false};
 
 const esp_partition_t* slot() {
   if (!config::kWebFirmwareUpdate) return nullptr;
@@ -53,9 +58,11 @@ const esp_partition_t* slot() {
 
 class PackageWriter {
  public:
-  void begin(const char* expected_version) {
+  void begin(const Notice& selected, bool local) {
     reset();
-    expected_version_ = expected_version;
+    expected_version_ = selected.version;
+    local_ = local ? &selected : nullptr;
+    record_.begin(selected);
     s_progress = 0;
     s_status = "Receiving update";
   }
@@ -77,6 +84,7 @@ class PackageWriter {
   bool finish() {
     if (failed_) return false;
     if (!handle_ || written_ != length_) return fail("Incomplete update package");
+    if (!record_.found()) return fail("Release notes do not match the package");
     uint8_t digest[32];
     if (mbedtls_sha256_finish_ret(&sha_, digest) ||
         memcmp(digest, prefix_.header + kDigestOffset, sizeof(digest)) != 0) {
@@ -115,6 +123,8 @@ class PackageWriter {
     const char* error = validateHeader(prefix_.header, config::kUpdateTarget, expected_version_,
                                        partition_ ? partition_->size : 0, kImagePrefixSize, length_);
     if (error) return fail(error);
+    if (local_ && !local_->matches(prefix_.header))
+      return fail("Package differs from confirmed file");
     const uint8_t* image = prefix_.image;
     if (image[0] != 0xe9 || (image[12] | image[13] << 8) != CONFIG_IDF_FIRMWARE_CHIP_ID ||
         memcmp(image + 32, "\x32\x54\xcd\xab", 4) != 0) {
@@ -134,6 +144,7 @@ class PackageWriter {
     if (size > length_ - written_) return fail("Update exceeds its declared length");
     if (mbedtls_sha256_update_ret(&sha_, data, size) ||
         esp_ota_write(handle_, data, size) != ESP_OK) return fail("Writing the update failed");
+    record_.feed(data, size);
     written_ += size;
     s_progress = written_ * 99 / length_;
     return true;
@@ -152,6 +163,8 @@ class PackageWriter {
   esp_ota_handle_t handle_ = 0;
   mbedtls_sha256_context sha_;
   const esp_partition_t* partition_ = nullptr;
+  RecordCheck record_;
+  const Notice* local_ = nullptr;
   const char* expected_version_ = nullptr;
 };
 
@@ -220,54 +233,72 @@ bool githubGet(String url, Request& request) {
   return false;
 }
 
-void checkRelease() {
-  s_latest[0] = 0;
-  s_download_url = "";
+bool checkRelease() {
+  perf::Timer timer(perf::Release);
   Request request(false);
   if (!githubGet("https://api.github.com/repos/" PLANE_RADAR_RELEASE_REPO "/releases/latest", request)) {
     s_status = "Could not reach GitHub over verified HTTPS";
-    return;
+    return false;
   }
   JsonDocument filter;
+  filter["body"] = true;
   filter["tag_name"] = true;
   filter["draft"] = true;
   filter["prerelease"] = true;
   auto asset = filter["assets"].add<JsonObject>();
   asset["name"] = true;
+  asset["id"] = true;
   asset["browser_download_url"] = true;
   JsonDocument release;
   if (deserializeJson(release, request.response, DeserializationOption::Filter(filter))) {
     s_status = "Could not read the GitHub release";
-    return;
+    return false;
   }
   const char* tag = release["tag_name"] | "";
   Version version{};
   if (*tag == 'v') ++tag;
-  if (!parseVersion(tag, version) || release["draft"] == true || release["prerelease"] == true) {
+  if (strlen(tag) > 15 || !parseVersion(tag, version) || release["draft"] == true || release["prerelease"] == true) {
     s_status = "GitHub did not return a stable version";
-    return;
+    return false;
   }
+  s_download_url = "";
   snprintf(s_latest, sizeof(s_latest), "%s", tag);
   if (!newerVersion(s_latest, config::kFirmwareVersion)) {
     s_status = "Firmware is up to date";
-    return;
+    return true;
   }
   const String name = String(kAsset) + config::kUpdateTarget + ".pru";
   for (JsonObject entry : release["assets"].as<JsonArray>()) {
     const char* url = entry["browser_download_url"] | "";
     if (name == (entry["name"] | "") &&
         String(url).startsWith("https://github.com/" PLANE_RADAR_RELEASE_REPO "/releases/download/")) {
-      s_download_url = url;
+      const char* record = strstr(release["body"] | "", "RD03NOTES|");
+      if (!online.parse(tag, record)) {
+        s_status = "Invalid release highlights";
+        return false;
+      }
+      // Pin the immutable asset ID. Replacing a file under the same tag
+      // must not silently change the package after a physical tap.
+      const uint64_t id = entry["id"] | uint64_t(0);
+      if (!id) {
+        s_status = "Missing release asset ID";
+        return false;
+      }
+      char endpoint[192];
+      snprintf(endpoint, sizeof(endpoint), "https://api.github.com/repos/"
+               PLANE_RADAR_RELEASE_REPO "/releases/assets/%llu", (unsigned long long)id);
+      s_download_url = endpoint;
       s_status = "Update available";
-      return;
+      return true;
     }
   }
   s_status = "No update package for this board in the latest release";
+  return false;
 }
 
 void updateTask(void* download) {
   if (download) {
-    s_writer.begin(s_latest);
+    s_writer.begin(online, false);
     Request request(true);
     if (githubGet(s_download_url, request)) {
       s_writer.finish();
@@ -275,14 +306,17 @@ void updateTask(void* download) {
       s_writer.fail("Firmware download failed or was interrupted");
     }
   } else {
-    checkRelease();
+    const bool ok = checkRelease();
+    schedule.complete(millis(), ok);
   }
+  transferring_now = false;
   s_busy = false;
   vTaskDelete(nullptr);
 }
 
 bool startTask(bool install) {
   if (!available() || s_busy || s_restart || (install && s_download_url.isEmpty())) return false;
+  transferring_now = install;
   s_status = install ? "Connecting to GitHub" : "Checking GitHub releases";
   s_progress = 0;
   s_busy = true;
@@ -290,6 +324,7 @@ bool startTask(bool install) {
     return true;
   }
   s_status = "Could not start update task";
+  transferring_now = false;
   s_busy = false;
   return false;
 }
@@ -301,6 +336,7 @@ bool available() { return slot() != nullptr; }
 void setDisplayReady(bool ready) { s_display_ready = ready; }
 
 void confirmBoot() {
+  Serial.println(RELEASE_RECORD);
   esp_ota_img_states_t state;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
       state == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -320,10 +356,18 @@ const char* latest() { return s_busy ? "" : s_latest; }
 const char* status() { return s_status; }
 unsigned progress() { return s_progress; }
 
-bool beginUpload() {
+void poll(bool connected) {
+  if (connected && !s_busy && !s_restart && schedule.due(millis()) && !check())
+    schedule.complete(millis(), false);
+}
+bool transferring() { return transferring_now; }
+const Notice& onlineNotice() { return online; }
+
+bool beginUpload(const Notice& notice) {
   if (!available() || s_busy || s_restart) return false;
   s_busy = true;
-  s_writer.begin(nullptr);
+  transferring_now = true;
+  s_writer.begin(notice, true);
   return true;
 }
 
@@ -331,12 +375,14 @@ bool writeUpload(const uint8_t* data, size_t size) { return s_writer.write(data,
 
 bool finishUpload() {
   const bool ok = s_writer.finish();
+  transferring_now = false;
   s_busy = false;
   return ok;
 }
 
 void abortUpload() {
   s_writer.fail("Upload interrupted");
+  transferring_now = false;
   s_busy = false;
 }
 

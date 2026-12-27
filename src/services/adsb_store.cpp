@@ -385,6 +385,7 @@ size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
   if (max_out == 0 || ac.isNull()) return 0;
   const double lon_scale = std::cos(center_lat * 0.0174532925199433);
 
+  const bool fits = ac.size() <= max_out;
   // Pass 1: every plane that may be shown, with its rank and place.
   size_t picks = 0;
   float max_d2 = 0.0f;
@@ -393,6 +394,10 @@ size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
     const uint16_t at = index++;
     Aircraft c{};
     if (!admit(plane, filter, &c)) continue;
+    if (fits) {
+      s_picks[picks++] = {at, 0, 0, 0};
+      continue;
+    }
     const double dx = std::remainder(c.lon - center_lon, 360.0) * lon_scale;
     const double dy = c.lat - center_lat;
     Pick pick{at, static_cast<uint8_t>(c.emergency ? 0 : c.military ? 1 : 2), 0,
@@ -415,43 +420,48 @@ size_t parseAircraft(JsonArray ac, Aircraft* out, size_t max_out,
       }
     }
   }
-  for (size_t i = 0; i < picks; ++i) {
-    Pick& p = s_picks[i];
-    if (p.rank != 2 || max_d2 <= 0.0f) continue;
-    p.cell += static_cast<uint8_t>(std::min(kBands - 1, static_cast<int>(kBands * p.d2 / max_d2)));
-  }
-
-  // Choose: emergencies, then military, nearest first; then the rest spread
-  // evenly, one from each cell in turn, nearest first within a cell.
-  std::sort(s_picks, s_picks + picks, [](const Pick& a, const Pick& b) {
-    if (a.rank != b.rank) return a.rank < b.rank;
-    if (a.rank == 2 && a.cell != b.cell) return a.cell < b.cell;
-    return a.d2 < b.d2;
-  });
   size_t n = 0;
-  size_t i = 0;
-  for (; i < picks && s_picks[i].rank < 2 && n < max_out; ++i) s_chosen[n++] = s_picks[i].index;
-  while (i < picks && s_picks[i].rank < 2) ++i;
-  size_t next[kCells];
-  size_t stop[kCells];
-  for (int c = 0; c < kCells; ++c) next[c] = stop[c] = 0;
-  for (size_t k = picks; k-- > i;) {
-    next[s_picks[k].cell] = k;
-    if (stop[s_picks[k].cell] == 0) stop[s_picks[k].cell] = k + 1;  // k + 1 >= 1
-  }
-  for (bool progress = true; progress && n < max_out;) {
-    progress = false;
-    for (int band = 0; band < kBands && n < max_out; ++band) {
-      for (int sector = 0; sector < kSectors && n < max_out; ++sector) {
-        const int c = sector * kBands + band;
-        if (next[c] < stop[c]) {
-          s_chosen[n++] = s_picks[next[c]++].index;
-          progress = true;
+  if (picks <= max_out) {
+    // Already in feed order. No ranking, cell queues or second sort needed.
+    for (; n < picks; ++n) s_chosen[n] = s_picks[n].index;
+  } else {
+    for (size_t i = 0; i < picks; ++i) {
+      Pick& p = s_picks[i];
+      if (p.rank != 2 || max_d2 <= 0.0f) continue;
+      p.cell += static_cast<uint8_t>(std::min(kBands - 1, static_cast<int>(kBands * p.d2 / max_d2)));
+    }
+
+    // Choose: emergencies, then military, nearest first; then the rest spread
+    // evenly, one from each cell in turn, nearest first within a cell.
+    std::sort(s_picks, s_picks + picks, [](const Pick& a, const Pick& b) {
+      if (a.rank != b.rank) return a.rank < b.rank;
+      if (a.rank == 2 && a.cell != b.cell) return a.cell < b.cell;
+      return a.d2 < b.d2;
+    });
+    size_t i = 0;
+    for (; i < picks && s_picks[i].rank < 2 && n < max_out; ++i) s_chosen[n++] = s_picks[i].index;
+    while (i < picks && s_picks[i].rank < 2) ++i;
+    size_t next[kCells];
+    size_t stop[kCells];
+    for (int c = 0; c < kCells; ++c) next[c] = stop[c] = 0;
+    for (size_t k = picks; k-- > i;) {
+      next[s_picks[k].cell] = k;
+      if (stop[s_picks[k].cell] == 0) stop[s_picks[k].cell] = k + 1;  // k + 1 >= 1
+    }
+    for (bool progress = true; progress && n < max_out;) {
+      progress = false;
+      for (int band = 0; band < kBands && n < max_out; ++band) {
+        for (int sector = 0; sector < kSectors && n < max_out; ++sector) {
+          const int c = sector * kBands + band;
+          if (next[c] < stop[c]) {
+            s_chosen[n++] = s_picks[next[c]++].index;
+            progress = true;
+          }
         }
       }
     }
+    std::sort(s_chosen, s_chosen + n);
   }
-  std::sort(s_chosen, s_chosen + n);
 
   // Pass 2: full records for the chosen planes, in feed order.
   size_t filled = 0;

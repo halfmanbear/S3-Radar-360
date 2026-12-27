@@ -1,6 +1,7 @@
 #pragma once
 
 #include <WebServer.h>
+#include "services/update_notice.h"
 
 /** Device web page: live copy of the round display plus all settings. */
 namespace services::web {
@@ -14,10 +15,12 @@ void registerRoutes(WebServer& server);
 /** True once after the port or device name changed: the server must be restarted. */
 bool consumeRestartRequest();
 
-/** True while checking or transferring firmware (pause other network work). */
+/** Pause other network work only during firmware transfer. */
 bool updateInProgress();
 void pollUpdateTimeout();
 bool updateAwaitingTap();
+const update::Notice& selection();
+unsigned secondsLeft();
 bool consumeUpdateTap(uint32_t pressed, uint32_t held);
 /** True after a successful firmware upload: restart the device. */
 bool rebootPending();

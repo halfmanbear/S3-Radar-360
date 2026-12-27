@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <lgfx/utility/lgfx_qrcode.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -283,10 +284,47 @@ void statusScreenWifiReset() {
 }
 
 
-void statusScreenUpdateConfirm() {
-  const TextLine lines[] = {
-      {"Firmware update", UiFont::kTitle26, kAmber},
-      {"Tap the button to confirm", UiFont::kBody22, config::kTextOnBlack},
+void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned seconds) {
+  auto& screen = displayCanvas();
+  screen.fillScreen(config::kColorBlack);
+  screen.setTextDatum(textdatum_t::middle_center);
+  screen.setTextSize(1);
+  auto line = [&](int y, const char* text, uint16_t ink, UiFont font) {
+    screen.setTextColor(ink, config::kColorBlack);
+    for (int f = int(font); f >= 0; --f) {
+      int d = abs(y - kCenterY) + lineHeight(UiFont(f)) / 2 + 3;
+      int w = screen.textWidth(text) / 2 + 4;
+      if (w*w + d*d <= 178*178) {
+        screen.drawString(text, kCenterX, y);
+        return;
+      }
+    }
+    // Even 24 very wide glyphs must stay inside the lower chord.
+    char shortened[32];
+    const int d = abs(y - kCenterY) + lineHeight(UiFont::kSmall14) / 2 + 3;
+    for (int n = std::min<int>(24, strlen(text)); n > 0; --n) {
+      snprintf(shortened, sizeof(shortened), "%.*s...", n, text);
+      const int w = screen.textWidth(shortened) / 2 + 4;
+      if (w*w + d*d <= 178*178) {
+        screen.drawString(shortened, kCenterX, y);
+        break;
+      }
+    }
   };
-  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
+  char buf[40];
+  line(59, "UPDATE AVAILABLE", kAmber, UiFont::kCardinal20);
+  const char* current = config::kFirmwareVersion;
+#ifdef PLANE_RADAR_HOST
+  if (std::getenv("C3_CURRENT")) current = std::getenv("C3_CURRENT");
+#endif
+  snprintf(buf, sizeof(buf), "Current  %.15s", current);
+  line(96, buf, kColorDim, UiFont::kMedium16);
+  snprintf(buf, sizeof(buf), "Update  %s", notice.version);
+  line(120, buf, config::kTextOnBlack, UiFont::kCardinal20);
+  for (int i = 0; i < 4; ++i)
+    line(158 + 24*i, notice.lines[i], config::kTextOnBlack, UiFont::kCardinal20);
+  line(274, "TAP TO INSTALL", kAmber, UiFont::kBody22);
+  snprintf(buf, sizeof(buf), "%u sec", seconds);
+  line(303, buf, kColorDim, UiFont::kMedium16);
+  displayPresent();
 }

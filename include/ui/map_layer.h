@@ -86,6 +86,7 @@ bool worldMode();
 
 /** Draw the prepared lines into the strip currently being rendered. */
 void drawLines();
+void drawFill();
 
 struct LabelCandidate {
   int16_t x, y;

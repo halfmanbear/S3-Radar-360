@@ -1,3 +1,4 @@
+#include "services/performance.h"
 #include "services/weather.h"
 
 #if !defined(PLANE_RADAR_HOST)
@@ -43,7 +44,21 @@ Request s_request;
 Slot s_slots[kHistory];
 uint16_t* s_scratch;
 uint16_t* s_display;
-uint16_t* s_tile;
+// Inverse projection for one tile. Several screen cells can share a texel.
+struct Span {
+  uint8_t first, end;
+  void add(int i) {
+    if (!end) first = i;
+    end = i + 1;
+  }
+};
+Span columns[kTile], rows[kTile];
+time_t displayed;
+esp_http_client_handle_t client;
+void disconnect() {
+  if (client) esp_http_client_cleanup(client);
+  client = nullptr;
+}
 uint8_t* s_body;
 size_t s_body_size;
 time_t s_latest;
@@ -70,36 +85,58 @@ bool get(const char* url, size_t limit, const Request& request,
          time_t frame = 0, time_t latest = 0) {
   static uint32_t last_start = 0;
   const uint32_t elapsed = millis() - last_start;
-  if (last_start && elapsed < kRequestSpacingMs) delay(kRequestSpacingMs - elapsed);
+  if (last_start && elapsed < kRequestSpacingMs) {
+    while (millis() - last_start < kRequestSpacingMs) {
+      if (!wanted(request, frame, latest)) return false;
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
+    }
+  }
   if (!wanted(request, frame, latest)) return false;
   last_start = millis();
   s_body_size = 0;
-  esp_http_client_config_t config{};
-  config.url = url;
-  config.cert_pem = kWeatherRoots;
-  config.timeout_ms = 4500;
-  config.disable_auto_redirect = true;
-  auto client = esp_http_client_init(&config);
-  if (!client) return false;
-  bool ok = false;
-  if (esp_http_client_open(client, 0) == ESP_OK) {
-    const int length = esp_http_client_fetch_headers(client);
-    if (length >= 0 && static_cast<size_t>(length) <= limit &&
-        esp_http_client_get_status_code(client) == 200) {
-      const uint32_t started = millis();
-      while (s_body_size <= limit && millis() - started < 7000 &&
-             wanted(request, frame, latest)) {
-        const int n = esp_http_client_read(client, reinterpret_cast<char*>(s_body + s_body_size),
-                                           std::min<size_t>(1024, limit + 1 - s_body_size));
-        if (n <= 0) break;
-        s_body_size += n;
-        if (esp_http_client_is_complete_data_received(client)) break;
+  perf::Timer timer(perf::Tile);
+  // perform() resets the response parser between keep-alive requests.
+  struct Transfer {
+    Request request;
+    time_t frame, latest;
+    size_t limit;
+    bool rejected;
+  };
+  static Transfer transfer;
+  transfer = {request, frame, latest, limit, false};
+  if (client && esp_http_client_set_url(client, url) != ESP_OK) disconnect();
+  if (!client) {
+    esp_http_client_config_t config{};
+    config.url = url;
+    config.cert_pem = kWeatherRoots;
+    config.timeout_ms = 4500;
+    config.is_async = true;
+    config.disable_auto_redirect = true;
+    config.event_handler = [](esp_http_client_event_t* e) -> esp_err_t {
+      if (e->event_id != HTTP_EVENT_ON_DATA) return ESP_OK;
+      if (transfer.rejected || s_body_size + e->data_len > transfer.limit ||
+          !wanted(transfer.request, transfer.frame, transfer.latest) ||
+          millis() - last_start > 12000) {
+        transfer.rejected = true;
+        return ESP_FAIL;
       }
-      ok = s_body_size > 0 && s_body_size <= limit &&
-           esp_http_client_is_complete_data_received(client);
-    }
+      memcpy(s_body + s_body_size, e->data, e->data_len);
+      s_body_size += e->data_len;
+      return ESP_OK;
+    };
+    client = esp_http_client_init(&config);
   }
-  esp_http_client_cleanup(client);
+  if (!client) return false;
+  esp_err_t result;
+  do {
+    result = esp_http_client_perform(client);
+    if (result != ESP_ERR_HTTP_EAGAIN && result != ESP_ERR_HTTP_CONNECTING) break;
+    ulTaskNotifyTake(pdTRUE, 1);
+  } while (!transfer.rejected && millis() - last_start < 12000 && wanted(request, frame, latest));
+  const bool ok = result == ESP_OK && !transfer.rejected &&
+      s_body_size && esp_http_client_get_status_code(client) == 200 &&
+      esp_http_client_is_complete_data_received(client) && wanted(request, frame, latest);
+  if (!ok || !frame) disconnect();
   return ok;
 }
 
@@ -137,16 +174,21 @@ void drawPng(void* user, uint32_t x, uint32_t y, uint_fast8_t stride, size_t len
              const uint8_t* argb) {
   if (y >= kTile || x >= kTile || !len || x + (len - 1) * stride >= kTile) return;
   static_cast<Decode*>(user)->pixels += len;
+  const Span row = rows[y];
+  if (!row.end) return;
   for (size_t i = 0; i < len; ++i, argb += 4, x += stride) {
+    const Span col = columns[x];
+    if (!col.end || argb[0] < 32) continue;
     uint8_t r = argb[1], g = argb[2], b = argb[3];
     recolourPrecip(r, g, b);
-    s_tile[y * kTile + x] = argb[0] >= 32
-        ? std::max<uint16_t>(1, ui::radar::rgb565(r, g, b))
-        : 0;
+    const auto color = std::max<uint16_t>(1, ui::radar::rgb565(r, g, b));
+    for (int j = row.first; j < row.end; ++j)
+      std::fill(s_scratch + j*kSide + col.first, s_scratch + j*kSide + col.end, color);
   }
 }
 
 bool decodeTile() {
+  perf::Timer timer(perf::Decode);
   // Gate dimensions before the decoder allocates its scanline.
   const uint8_t ihdr[] = {0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 1, 0, 0, 0, 1, 0};
   if (s_body_size < 33 || memcmp(s_body + 8, ihdr, sizeof(ihdr)) != 0) return false;
@@ -161,6 +203,7 @@ bool decodeTile() {
 
 bool fetchFrame(const Request& request, const Sampling& sample, const char* host,
                 const Entry& frame, time_t latest) {
+  perf::Timer timer(perf::Frame);
   memset(s_scratch, 0, kPixels * sizeof(*s_scratch));
   const int tiles = 1 << sample.zoom;
   int previous_y = -1;
@@ -182,15 +225,14 @@ bool fetchFrame(const Request& request, const Sampling& sample, const char* host
       trace::mark(trace::kWeather, trace::kWeatherTile);
       if (!get(url, kBodyCapacity - 1, request, frame.time, latest)) return false;
       trace::mark(trace::kWeather, trace::kWeatherDecode);
+      memset(rows, 0, sizeof(rows));
+      memset(columns, 0, sizeof(columns));
+      for (int y = row; y < kSide && sample.y[y] >= 0 && sample.y[y] / kTile == ty; ++y)
+        rows[sample.y[y] % kTile].add(y);
+      for (int x = col; x < end; ++x)
+        columns[source_x % kTile + sample.x[x] - sample.x[col]].add(x);
       if (!decodeTile()) return false;
-      vTaskDelay(1);  // a tile decode is pure CPU; let the rest of core 0 run
-      for (int y = row; y < kSide && sample.y[y] >= 0 && sample.y[y] / kTile == ty; ++y) {
-        const int source_row = (sample.y[y] % kTile) * kTile;
-        for (int x = col; x < end; ++x) {
-          s_scratch[y * kSide + x] =
-              s_tile[source_row + source_x % kTile + sample.x[x] - sample.x[col]];
-        }
-      }
+      vTaskDelay(1);
       col = end;
     }
   }
@@ -270,6 +312,7 @@ void worker(void*) {
             xSemaphoreGive(s_lock);
           }
         }
+        disconnect();
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_request.generation == generation && s_request.mode == request.mode &&
             s_request.online) s_failed = failed;
@@ -281,6 +324,7 @@ void worker(void*) {
     }
     last_mode = request.mode;
     was_online = active;
+    if (request.generation != currentRequest().generation) continue;
     if (request.online) {
       trace::mark(trace::kWeather, trace::kWeatherPolls);
       route::poll();
@@ -295,9 +339,8 @@ void worker(void*) {
 
 void init() {
   const size_t raster_size = kPixels * sizeof(uint16_t);
-  const size_t tile_size = kTile * kTile * sizeof(uint16_t);
   auto* memory = static_cast<uint8_t*>(heap_caps_malloc(
-      (kHistory + 2) * raster_size + tile_size + kBodyCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      (kHistory + 2) * raster_size + kBodyCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!memory) return;
   s_lock = xSemaphoreCreateMutex();
   if (!s_lock) {
@@ -311,8 +354,7 @@ void init() {
   }
   s_scratch = at;
   s_display = at + kPixels;
-  s_tile = at + 2 * kPixels;
-  s_body = reinterpret_cast<uint8_t*>(s_tile + kTile * kTile);
+  s_body = reinterpret_cast<uint8_t*>(at + 2 * kPixels);
   // Idle priority, like the ADS-B task: together their TLS handshakes and
   // decoding could otherwise keep core 0's idle task (and its watchdog) out.
   if (xTaskCreatePinnedToCore(worker, "weather", 12288, nullptr, tskIDLE_PRIORITY, &s_task,
@@ -333,7 +375,7 @@ void request(View view, Mode mode, bool online) {
   if (moved) {
     ++s_request.generation;
     for (auto& slot : s_slots) slot.time = 0;
-    s_latest = 0;
+    displayed = s_latest = 0;
     s_failed = false;
   }
   if (mode == Mode::History && (moved || mode != s_request.mode)) s_history_started = millis();
@@ -364,7 +406,10 @@ Frame snapshot(View view, Mode mode, uint32_t now) {
       selected = ordered[playbackIndex(count, elapsed > 0 ? elapsed : 0)];
     }
     if (selected) {
-      memcpy(s_display, selected->pixels, kPixels * sizeof(*s_display));
+      if (displayed != selected->time) {
+        memcpy(s_display, selected->pixels, kPixels * sizeof(*s_display));
+        displayed = selected->time;
+      }
       result = {s_display, selected->time,
                 stale(newest->time, time(nullptr), s_failed || newest->time < s_latest,
                       s_request.online) ? State::Stale : State::Ready,

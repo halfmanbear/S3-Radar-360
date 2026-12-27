@@ -7,7 +7,8 @@ void statusScreenBoot(const char* version, const char* notice);
 void statusScreenPortal(const char* active_ssid = nullptr);
 void statusScreenConnectFailed();
 void statusScreenWifiReset();
-void statusScreenUpdateConfirm();
+#include "services/update_notice.h"
+void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned seconds);
 
 /** Saved-network connect animation (call Tick until connect finishes). */
 void statusScreenConnectingBegin(const char* ssid);

@@ -12,3 +12,5 @@ tools/host_preview/host_preview
 # macOS and editor caches
 .DS_Store
 .cache/
+
+__pycache__/

@@ -1,0 +1,9 @@
+{
+  "version": "0.15.18",
+  "highlights": [
+    "Daily update checks",
+    "Land and water shading",
+    "Clearer country borders",
+    "Smaller weather cache"
+  ]
+}

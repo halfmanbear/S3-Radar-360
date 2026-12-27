@@ -1,4 +1,5 @@
 #include "services/adsb_client.h"
+#include "services/performance.h"
 
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
@@ -280,8 +281,12 @@ bool fetchFrom(const Source& src, const Query& query) {
                 query.lat, query.lon, query.radius);
 
   // Keep only the fields we render; the rest never reaches RAM.
-  JsonDocument filter;
-  buildFilter(filter);
+  static JsonDocument filter;
+  if (filter.isNull() || filter.overflowed()) {
+    filter.clear();
+    buildFilter(filter);
+    if (filter.overflowed()) return false;
+  }
 
   WiFiClientSecure client;
   client.setInsecure();
@@ -325,8 +330,11 @@ bool fetchFrom(const Source& src, const Query& query) {
   PollingSocketSource source(http, *stream, millis());
   BodyReader body(source, framing, http.getSize());
   JsonDocument doc(&s_json_allocator);
-  const DeserializationError err =
-      deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  DeserializationError err;
+  {
+    perf::Timer timer(perf::FeedParse);
+    err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  }
   // Read off the terminating chunk the parser stopped short of, so the socket
   // sits at the end of the message. Not needed while every fetch builds its own
   // connection, but a prerequisite for ever reusing one.
@@ -353,8 +361,11 @@ bool fetchFrom(const Source& src, const Query& query) {
     Serial.println("adsb: missing aircraft array");
     return false;
   }
-  const size_t n = parseAircraft(aircraft, parsed, query.max_aircraft,
-                                 query.filter, query.lat, query.lon);
+  size_t n;
+  {
+    perf::Timer timer(perf::Selection);
+    n = parseAircraft(aircraft, parsed, query.max_aircraft, query.filter, query.lat, query.lon);
+  }
   xSemaphoreTake(s_query_mutex, portMAX_DELAY);
   if (query.revision == s_query.revision) publish(parsed, n);
   xSemaphoreGive(s_query_mutex);

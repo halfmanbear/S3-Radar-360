@@ -1,3 +1,4 @@
+#include "services/performance.h"
 #include "services/route.h"
 
 #include <cstring>
@@ -72,6 +73,7 @@ esp_err_t onData(esp_http_client_event_t* event) {
 
 /** 1 found, 0 no route known, -1 network or server failure. */
 int fetch(const char* callsign, Route* out) {
+  perf::Timer timer(perf::Route);
   if (!s_body) s_body = static_cast<char*>(heap_caps_malloc(kBodyLimit, MALLOC_CAP_SPIRAM));
   if (!s_body) return -1;
   char url[64];

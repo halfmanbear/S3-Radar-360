@@ -1,6 +1,7 @@
 #include "ui/radar_display.h"
 
 #include "services/route.h"
+#include "services/firmware_update.h"
 
 #include <Arduino.h>
 #ifdef RADAR_RETAINED
@@ -218,6 +219,8 @@ StaticKey s_static_key;
 /** Place names / airfield codes from the map that made it onto the screen. */
 constexpr size_t kMaxMapLabels = 14;
 map::LabelCandidate s_map_labels[kMaxMapLabels];
+Rect s_map_bounds[kMaxMapLabels];
+bool s_hide_city[kMaxMapLabels];
 size_t s_map_label_count = 0;
 
 constexpr int kTickCount = 36;
@@ -235,7 +238,7 @@ bool s_blink = false;
 uint32_t s_frame_us = 0;
 bool s_frame_valid = false;
 bool s_weather_page = false;
-bool s_clock_visible = false;
+bool s_clock_visible = false, s_update_visible = false;
 bool s_sweep_visible = false;
 char s_clock[6];
 char s_weather_label[32];
@@ -1254,6 +1257,7 @@ void placeMapLabels() {
       continue;
     }
     taken[taken_count++] = r;
+    s_map_bounds[s_map_label_count] = r;
     s_map_labels[s_map_label_count++] = c;
   }
 }
@@ -1298,8 +1302,20 @@ void sortItemsNearFirst() {
 
 void prepareExtras(const Projection& projection, uint32_t now) {
   using namespace services::weather;
+#ifdef PLANE_RADAR_HOST
+  s_update_visible = std::getenv("C3_UPDATE") != nullptr;
+#else
+  s_update_visible = services::update::downloadAvailable();
+#endif
   s_clock_visible = services::device::showClock();
-  if (s_clock_visible) services::extras::formatTime(time(nullptr), s_clock);
+  if (s_clock_visible) {
+#ifdef PLANE_RADAR_HOST
+    const auto fixed = std::getenv("C3_FIXED_TIME");
+    services::extras::formatTime(fixed ? std::atol(fixed) : time(nullptr), s_clock);
+#else
+    services::extras::formatTime(time(nullptr), s_clock);
+#endif
+  }
   const Mode mode = s_weather_page ? Mode::History
       : available() && services::device::showWeather() ? Mode::Latest : Mode::Off;
   s_weather = snapshot({projection.center_lat, projection.center_lon,
@@ -1500,6 +1516,7 @@ void buildFrame() {
     addObstacle(kCx + sign * radar::kCardinalRadius, kCy, 26, 24);
   }
   addObstacle(kCx, kCy, 14, 14);
+  if (s_update_visible) addObstacle(101, 62, 42, small_h + 4);
   if (s_clock_visible) addObstacle(kCx, kClockY, kClockWidth, small_h + 4);
   if (s_weather_label[0]) addObstacle(kCx, kWeatherY, kWeatherWidth, small_h + 4);
   addObstacle(kCx + kScaleLabelRadius, kCy,
@@ -1515,6 +1532,10 @@ void buildFrame() {
 
   sortItemsNearFirst();
   layoutAircraftLabels(millis());
+  if (map::worldMode()) {
+    for (size_t i = 0; i < s_map_label_count; ++i)
+      s_hide_city[i] = !tagSpotFree(s_map_bounds[i], s_item_count);
+  }
 
   s_frame_valid = true;
 }
@@ -1535,7 +1556,11 @@ void drawWeather() {
       const int end = std::min((cell + 1) * kStep, kCx + half + 1);
       const uint16_t color = row[cell];
       if (color) {
-        for (; x < end; ++x) out[x] = swap16(mix565(swap16(out[x]), color, opacity));
+        // The scope is flat within a cell except at a shoreline.
+        const uint16_t bg = out[x];
+        const uint16_t blended = swap16(mix565(swap16(bg), color, opacity));
+        for (; x < end; ++x)
+          out[x] = out[x] == bg ? blended : swap16(mix565(swap16(out[x]), color, opacity));
       }
       x = end;
     }
@@ -1599,10 +1624,12 @@ void drawGrid() {
   // Rebuild when the sweep enters or leaves it. Never blend over map ink.
   static bool dynamic[radar::kBandCount]{};
   const int band = s_by / kBandH;
-  const bool animated = s_weather.pixels || sweepInBand();
+  static time_t stamps[radar::kBandCount]{};
+  const time_t stamp = s_weather.pixels ? (s_weather_page ? -s_weather.time : s_weather.time) : 0;
+  const bool animated = sweepInBand();
   auto* cache = retained.active() ? retained.background + s_by * kW : nullptr;
   constexpr size_t bytes = kW * kBandH * 2;
-  if (cache && !retained.rebuild && dynamic[band] == animated) {
+  if (cache && !retained.rebuild && dynamic[band] == animated && stamps[band] == stamp) {
     memcpy(s_px, cache, bytes);
     if (!animated) return;
   } else
@@ -1610,14 +1637,16 @@ void drawGrid() {
   {
     s_band.fillScreen(pal().bezel);
     fillDisc(kCx, kCy, kRingR, pal().scope);
+    map::drawFill();
+    drawWeather();
 #ifdef RADAR_RETAINED
     if (cache) {
+      stamps[band] = stamp;
       dynamic[band] = animated;
       if (animated) memcpy(cache, s_px, bytes);
     }
 #endif
   }
-  drawWeather();
   drawSweep();
 #ifdef RADAR_RETAINED
   if (!retained.replayMap(band)) {
@@ -1673,6 +1702,7 @@ void drawRunways() {
 
 void drawMapLabels() {
   for (size_t i = 0; i < s_map_label_count; ++i) {
+    if (map::worldMode() && s_hide_city[i]) continue;
     const map::LabelCandidate& l = s_map_labels[i];
     if (l.airfield) {
       drawText(l.text, l.x, l.y - 3, UiFont::kSmall14, pal().runway_label,
@@ -1713,6 +1743,7 @@ void drawPill(const char* text, int x, int y, uint16_t back, uint16_t fore) {
 void drawScaleAndBadge() {
   constexpr uint16_t kInk = radar::rgb565(15, 23, 32);
   constexpr uint16_t kWhite = radar::rgb565(244, 249, 252);
+  if (s_update_visible) drawPill("UPD", 101, 62, radar::rgb565(255,190,95), kInk);
   if (s_clock_visible) drawPill(s_clock, kCx, kClockY, kInk, kWhite);
   if (s_weather_label[0]) drawPill(s_weather_label, kCx, kWeatherY, kInk, kWhite);
   // Range label on the east spoke, between ring 3 and the outer ring.
