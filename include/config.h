@@ -39,7 +39,7 @@ constexpr unsigned long kWifiReconnectIntervalMs = 15000;
 // --- Board wiring (GeekMagic Radar 360 RD03) ---
 // The function button is active LOW.
 constexpr char kBoardName[] = "GeekMagic Radar 360 RD03";
-constexpr char kWifiResetHint[] = "Hold button 3 sec";
+constexpr char kWifiResetHint[] = "Hold button 20 sec";  // kBootResetHoldMs
 constexpr gpio_num_t kBootPin = GPIO_NUM_38;  // Function button, independent of IO0
 constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_5;
 constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_12;
