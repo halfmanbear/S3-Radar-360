@@ -213,18 +213,33 @@ bool githubGet(String url, Request& request) {
     esp_http_client_config_t config{};
     config.url = url.c_str();
     config.crt_bundle_attach = esp_crt_bundle_attach;
+    // GitHub signs asset redirects. Both Location and the next request
+    // line can exceed the ESP HTTP client's default 512-byte buffers.
+    if (request.firmware) {
+      config.buffer_size = 2048;
+      config.buffer_size_tx = 2048;
+    }
     config.timeout_ms = 12000;
     config.disable_auto_redirect = true;
     config.event_handler = onHttpEvent;
     config.user_data = &request;
     config.user_agent = "PlaneRadar";
     auto client = esp_http_client_init(&config);
-    if (!client) return false;
+    if (!client) {
+      Serial.printf("OTA HTTP init failed hop=%d heap=%u\n", hop, ESP.getFreeHeap());
+      return false;
+    }
     esp_http_client_set_header(client, "Accept", request.firmware
         ? "application/octet-stream" : "application/vnd.github+json");
     const auto result = esp_http_client_perform(client);
     const int status = esp_http_client_get_status_code(client);
     const bool complete = esp_http_client_is_complete_data_received(client);
+    // Avoid logging signed URLs or authorization parameters.
+    Serial.printf("OTA %s hop=%d result=%s HTTP=%d complete=%d rejected=%d "
+                  "url_len=%u redirect_len=%u elapsed_ms=%lu heap=%u\n",
+                  request.firmware ? "asset" : "metadata", hop, esp_err_to_name(result),
+                  status, complete, request.rejected, unsigned(url.length()),
+                  unsigned(request.redirect.length()), millis() - request.started, ESP.getFreeHeap());
     esp_http_client_cleanup(client);
     if (status == 200) return result == ESP_OK && complete && !request.rejected;
     if (status < 300 || status >= 400 || request.redirect.isEmpty()) return false;
