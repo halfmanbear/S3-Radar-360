@@ -1,6 +1,6 @@
 #include "services/weather.h"
 
-#if defined(BOARD_HAS_PSRAM) && !defined(PLANE_RADAR_HOST)
+#if !defined(PLANE_RADAR_HOST)
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -379,11 +379,4 @@ Frame snapshot(View view, Mode mode, uint32_t now) {
 
 }  // namespace services::weather
 
-#elif !defined(PLANE_RADAR_HOST)
-namespace services::weather {
-void init() {}
-bool available() { return false; }
-void request(View, Mode, bool) {}
-Frame snapshot(View, Mode, uint32_t) { return {}; }
-}
 #endif

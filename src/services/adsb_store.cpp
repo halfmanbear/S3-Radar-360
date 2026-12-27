@@ -172,10 +172,8 @@ uint8_t shapeFromCategory(const JsonObject& plane) {
   if (strcmp(c, "A7") == 0) {
     return icons::kShapeHeli;
   }
-#if PLANE_RADAR_TYPE_ICONS
   if (strcmp(c, "B1") == 0) return icons::kShapeGlider;
   if (strcmp(c, "A5") == 0) return icons::kShapeWide;  // heavy, > 300000 lb
-#endif
   // A1 = light (< 15500 lb), B1 = glider, B4 = ultralight.
   if (strcmp(c, "A1") == 0 || strcmp(c, "B1") == 0 || strcmp(c, "B4") == 0) {
     return icons::kShapeLight;
@@ -239,12 +237,9 @@ void fillTagFields(Aircraft* ac, const JsonObject& plane) {
 
   copyJsonStringTrimmed(plane, "t", ac->type, sizeof(ac->type));
   copyJsonStringTrimmed(plane, "squawk", ac->squawk, sizeof(ac->squawk));
-#if PLANE_RADAR_TYPE_ICONS
   copyJsonStringTrimmed(plane, "desc", ac->desc, sizeof(ac->desc));
-#endif
   formatAltitudeTag(plane, ac->alt, sizeof(ac->alt));
 }
-
 
 /**
  * Give `ac` a trail: the previous fix of the same airframe becomes the newest
@@ -332,9 +327,7 @@ void buildFilter(JsonDocument& filter) {
         "emergency"}) {
     f[key] = true;
   }
-#if PLANE_RADAR_TYPE_ICONS
   f["desc"] = true;
-#endif
 }
 
 namespace {

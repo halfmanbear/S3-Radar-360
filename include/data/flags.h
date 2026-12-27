@@ -4,10 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "data/aircraft_icons.h"
-
-// Country flags for the aircraft card. Only where routes are looked up.
-#define PLANE_RADAR_FLAGS PLANE_RADAR_TYPE_ICONS
+// Country flags for the aircraft card.
 
 namespace data::flags {
 
@@ -19,7 +16,6 @@ struct Flag {
   uint16_t px[kW * kH];     // RGB565, row by row
 };
 
-#if PLANE_RADAR_FLAGS
 extern const Flag kFlags[];
 extern const size_t kFlagCount;
 
@@ -36,8 +32,5 @@ inline const uint16_t* find(const char* code) {
   }
   return nullptr;
 }
-#else
-inline const uint16_t* find(const char*) { return nullptr; }
-#endif
 
 }  // namespace data::flags

@@ -4,11 +4,11 @@ cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 c++ -std=c++17 -DPLANE_RADAR_HOST -Iinclude -Itools/host_preview \
-    -I"${ARDUINOJSON_SRC:-.pio/libdeps/supermini/ArduinoJson/src}" \
+    -I"${ARDUINOJSON_SRC:-.pio/libdeps/rd03/ArduinoJson/src}" \
     tools/host_tests/adsb.cpp src/services/adsb_store.cpp src/data/aircraft_types_data.cpp -o "$tmp/adsb"
 "$tmp/adsb"
 c++ -std=c++17 -DPLANE_RADAR_HOST -Iinclude \
-    -I"${ARDUINOJSON_SRC:-.pio/libdeps/supermini/ArduinoJson/src}" \
+    -I"${ARDUINOJSON_SRC:-.pio/libdeps/rd03/ArduinoJson/src}" \
     tools/host_tests/forecast.cpp src/services/forecast.cpp -o "$tmp/forecast"
 "$tmp/forecast"
 c++ -std=c++17 -Iinclude -Itools/host_preview -Itools/host_tests \

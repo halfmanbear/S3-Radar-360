@@ -295,10 +295,7 @@ void resetWifiCredentials() {
   Serial.println("WiFi credentials, location and all settings cleared");
 }
 
-void limitTxPower();
-
 void onConfigPortalApStarted(WiFiManager* manager) {
-  limitTxPower();
   ui::radarDisplayHidden();
   statusScreenPortal(manager->getConfigPortalSSID().c_str());
 #ifdef WM_MDNS
@@ -384,17 +381,8 @@ void stopLanWebPortal() {
 #endif
 }
 
-void limitTxPower() {
-#if CONFIG_IDF_TARGET_ESP32C3
-  // C3 Super Mini boards brown out / fail to associate at full transmit
-  // power. Only takes effect while Wi-Fi is on, so call after mode / begin.
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
-#endif
-}
-
 void prepareSta() {
   WiFi.mode(WIFI_STA);
-  limitTxPower();
   WiFi.setSleep(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
 }
@@ -406,7 +394,6 @@ void startStaConnect(const String& ssid, const String& pass) {
   } else {
     WiFi.begin();
   }
-  limitTxPower();  // some core versions reset it on begin
 }
 
 bool waitForLinkWithUi(const char* ssid_for_ui, unsigned long attempt_ms) {

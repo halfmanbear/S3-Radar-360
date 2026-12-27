@@ -37,14 +37,13 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Build and merge all boards
+      - name: Build and merge
         run: |
-          pio run -e supermini -e s3supermini -e rd03
-          pio run -t merge -e supermini -e s3supermini -e rd03
+          pio run -e rd03
+          pio run -t merge -e rd03
 
       - name: Run firmware host tests
         run: tools/host_tests/run.sh
-
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4

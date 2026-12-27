@@ -6,7 +6,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-libs="$root/.pio/libdeps/supermini"
+libs="$root/.pio/libdeps/rd03"
 lgfx="${LOVYANGFX_SRC:-$libs/LovyanGFX/src}"
 json="${ARDUINOJSON_SRC:-$libs/ArduinoJson/src}"
 obj="$here/.obj"

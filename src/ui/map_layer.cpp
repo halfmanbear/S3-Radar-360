@@ -223,7 +223,6 @@ float centerOffsetKm() {
   return sqrtf(dx * dx + dy * dy);
 }
 
-#if PLANE_RADAR_WORLD_MAP
 namespace {
 
 inline int worldX(int16_t lon) {
@@ -316,7 +315,6 @@ void drawWorldRun(const data::world_map::Line& line) {
 }
 
 }  // namespace
-#endif
 
 bool worldMode() { return s_world; }
 
@@ -326,14 +324,10 @@ void prepare(uint8_t toggles) {
   s_drawable = false;
   s_toggles = toggles;
   s_world = radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm;
-#if PLANE_RADAR_WORLD_MAP
   if (s_world) {
     if (toggles != 0) prepareWorld();
     return;
   }
-#else
-  s_world = false;
-#endif
   // Zoomed out past the map's own reach, it would be a small patch in the middle.
   if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm ||
       radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm) {
@@ -414,7 +408,6 @@ void drawLines() {
   }
   const int band_top = canvas::s_by - 1;
   const int band_bottom = canvas::s_by + canvas::kBandH;
-#if PLANE_RADAR_WORLD_MAP
   if (s_world) {
     for (size_t i = 0; i < s_visible_count; ++i) {
       const Visible& v = s_visible[i];
@@ -424,7 +417,6 @@ void drawLines() {
     }
     return;
   }
-#endif
   if (!s_overflow) {
     for (size_t i = 0; i < s_visible_count; ++i) {
       const Visible& v = s_visible[i];
@@ -464,7 +456,6 @@ size_t collectLabels(LabelCandidate* out, size_t max_out) {
   if (!s_drawable || max_out == 0) {
     return 0;
   }
-#if PLANE_RADAR_WORLD_MAP
   if (s_world) {
     if (!(s_toggles & kShowTowns)) return 0;
     const int limit = radar::kGridOuterRadius - 14;
@@ -485,7 +476,6 @@ size_t collectLabels(LabelCandidate* out, size_t max_out) {
     }
     return count;
   }
-#endif
   // Villages only when zoomed in enough for them to be useful.
   const float px_per_km = static_cast<float>(radar::kGridOuterRadius) /
                           radar::rangeCurrent().outer_km;

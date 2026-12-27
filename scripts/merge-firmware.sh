@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV="${PIOENV:-supermini}"
+ENV="${PIOENV:-rd03}"
 NO_BUILD=0
 OUT="${ROOT}/release/s3-radar-360-merged.bin"
 
@@ -12,7 +12,7 @@ usage() {
 Usage: scripts/merge-firmware.sh [options]
 
   --no-build     Skip pio run (merge only; firmware must already be built)
-  --env NAME     PlatformIO env (default: supermini)
+  --env NAME     PlatformIO env (default: rd03)
   -o PATH        Output file (default: release/s3-radar-360-merged.bin)
   -h, --help     Show this help
 EOF
@@ -54,4 +54,4 @@ fi
 mkdir -p "$(dirname "$OUT")"
 cp "$MERGED" "$OUT"
 echo "Wrote ${OUT}"
-echo "Flash at offset 0x0, 4MB flash (Web Serial flasher). Use --env s3supermini for the ESP32-S3."
+echo "Flash at offset 0x0 (16 MB flash; this erases Wi-Fi and settings)."

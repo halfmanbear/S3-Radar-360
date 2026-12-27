@@ -8,8 +8,6 @@ import struct
 from pathlib import Path
 
 TARGETS = {
-    "supermini": (5, 0x1C0000),
-    "s3supermini": (9, 0x1C0000),
     "rd03": (9, 0x300000),
 }
 

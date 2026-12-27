@@ -2,8 +2,6 @@
 // (public domain, naturalearthdata.com). Do not edit.
 #include "data/world_map.h"
 
-#if PLANE_RADAR_WORLD_MAP
-
 namespace data::world_map {
 
 const int16_t kPoints[] = {
@@ -16029,5 +16027,3 @@ const City kCities[] = {
 const size_t kCityCount = 2512;
 
 }  // namespace data::world_map
-
-#endif

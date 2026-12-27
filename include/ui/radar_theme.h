@@ -9,8 +9,8 @@ constexpr int kSize = 360;
 constexpr int kCenterX = kSize / 2;
 constexpr int kCenterY = kSize / 2;
 
-/** Frames are composed in horizontal strips of this height (RGB565), so the
- *  ESP32-C3 never needs a full 360x360 frame buffer (259 KB). */
+/** Frames are composed in horizontal strips of this height (RGB565), so no
+ *  full 360x360 frame buffer (259 KB) is needed in internal RAM. */
 constexpr int kBandHeight = 45;
 constexpr int kBandCount = kSize / kBandHeight;
 

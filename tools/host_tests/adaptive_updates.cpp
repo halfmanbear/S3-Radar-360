@@ -58,16 +58,16 @@ int main() {
   using namespace services::update;
   uint8_t header[kHeaderSize] = {};
   memcpy(header, "PRU1", 4);
-  memcpy(header + kBoardOffset, "s3supermini", 12);
+  memcpy(header + kBoardOffset, "rd03", 5);
   memcpy(header + kVersionOffset, "0.15.0", 7);
-  header[kLengthOffset + 2] = 0x1c;
+  header[kLengthOffset + 2] = 0x30;
   size_t length = 0;
-  assert(!validateHeader(header, "s3supermini", "0.15.0", 0x1c0000, 36, length));
-  assert(length == 0x1c0000);
-  assert(validateHeader(header, "rd03", nullptr, 0x300000, 36, length));
-  assert(validateHeader(header, "s3supermini", "0.15.1", 0x1c0000, 36, length));
+  assert(!validateHeader(header, "rd03", "0.15.0", 0x300000, 36, length));
+  assert(length == 0x300000);
+  assert(validateHeader(header, "other", nullptr, 0x300000, 36, length));
+  assert(validateHeader(header, "rd03", "0.15.1", 0x300000, 36, length));
   header[kLengthOffset]++;
-  assert(validateHeader(header, "s3supermini", nullptr, 0x1c0000, 36, length));
+  assert(validateHeader(header, "rd03", nullptr, 0x300000, 36, length));
   header[0] = 0xe9;
-  assert(validateHeader(header, "s3supermini", nullptr, 0x1c0000, 36, length));
+  assert(validateHeader(header, "rd03", nullptr, 0x300000, 36, length));
 }

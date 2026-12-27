@@ -47,7 +47,6 @@ def main() -> None:
         "// https://github.com/lipis/flag-icons). Do not edit.",
         '#include "data/flags.h"',
         "",
-        "#if PLANE_RADAR_FLAGS",
         "namespace data::flags {",
         "",
         f"const Flag kFlags[{len(flags)}] = {{",
@@ -59,7 +58,7 @@ def main() -> None:
             lines.append(f"    {vals},")
         lines.append("  }},")
     lines += ["};", f"const size_t kFlagCount = {len(flags)};", "",
-              "}  // namespace data::flags", "#endif", ""]
+              "}  // namespace data::flags", ""]
     OUT.write_text("\n".join(lines))
     print(f"{len(flags)} flags -> {OUT}")
 

@@ -6,13 +6,6 @@
 #include "services/adsb_client.h"
 #include "ui/units.h"
 
-/** Boards with PSRAM hold the larger feed replies the wide ranges bring. */
-#if defined(BOARD_HAS_PSRAM) || !defined(ARDUINO)
-#define PLANE_RADAR_WIDE_RANGES 1
-#else
-#define PLANE_RADAR_WIDE_RANGES 0
-#endif
-
 namespace ui::radar {
 
 /**
@@ -23,7 +16,7 @@ namespace ui::radar {
  *  10 km  — default; neighborhood spotting
  *  15 km  — wider local area
  *  25 km  — metro / regional picture
- *  50, 100, 200 km — regional to national (PSRAM boards); the downloaded map
+ *  50, 100, 200 km — regional to national; the downloaded map
  *                    (about 40 km across) is hidden at these
  *
  * Outer radius (for aircraft math) is ring-3 distance ÷ 0.75.
@@ -41,11 +34,9 @@ constexpr RangePreset kRangePresets[] = {
     {10.0f, 10.0f * kRing3ToOuterKm},
     {15.0f, 15.0f * kRing3ToOuterKm},
     {25.0f, 25.0f * kRing3ToOuterKm},
-#if PLANE_RADAR_WIDE_RANGES
     {50.0f, 50.0f * kRing3ToOuterKm},
     {100.0f, 100.0f * kRing3ToOuterKm},
     {200.0f, 200.0f * kRing3ToOuterKm},
-#endif
 };
 
 /** Beyond this outer radius the stored map no longer fills the screen. */

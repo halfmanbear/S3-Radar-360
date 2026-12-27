@@ -27,14 +27,11 @@
 #include "ui/sun.h"
 #include "ui/theme.h"
 
-#ifdef BOARD_HAS_PSRAM
 #include <esp_heap_caps.h>
 #include <mbedtls/platform.h>
-#endif
 
 namespace {
 
-#ifdef BOARD_HAS_PSRAM
 // The framework puts every TLS allocation (about 40 KB per connection) in
 // internal RAM, which the display's DMA buffers also need: with the weather
 // and aircraft feeds both connecting, internal RAM ran out and the weather
@@ -43,7 +40,6 @@ void* tlsCalloc(size_t count, size_t size) {
   void* p = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   return p ? p : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
-#endif
 
 bool g_radar_visible = false;
 bool g_weather_page = false;
@@ -243,9 +239,7 @@ void setup() {
   delay(500);
   Serial.println();
   Serial.println("Plane Radar");
-#ifdef BOARD_HAS_PSRAM
   if (psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, free);
-#endif
 
   services::trace::begin();
   services::boot::begin();
@@ -280,8 +274,7 @@ void setup() {
   if (wifiSetupConnect()) showConnectedInfo();
   bootButtonClearTaps();
 
-  // Start the background ADS-B fetch. On the dual-core S3 it runs on core 0,
-  // away from the render loop on core 1; the C3 has a single core.
+  // Start the background ADS-B fetch on core 0, away from the render loop on core 1.
   g_fetch_paused.store(services::boot::skipFetch());
   if (!services::adsb::initFetchSettings() ||
       // Idle priority: a long parse then shares core 0 with the idle task

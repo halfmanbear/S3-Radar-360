@@ -3,11 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "data/aircraft_icons.h"
-
-/** The built-in world map needs some 400 KB of flash: RD03 (and the PC preview) only. */
-#define PLANE_RADAR_WORLD_MAP PLANE_RADAR_TYPE_ICONS
-
 /**
  * Coarse world map for the wide ranges (scripts/build_world_map.py, from
  * Natural Earth 1:50m). Coordinates are int16 in units of 180/32768 degree.
@@ -30,13 +25,11 @@ struct City {
   const char* name;
 };
 
-#if PLANE_RADAR_WORLD_MAP
 extern const int16_t kPoints[];
 extern const Line kLines[];
 extern const size_t kLineCount;
 /** Most important first. */
 extern const City kCities[];
 extern const size_t kCityCount;
-#endif
 
 }  // namespace data::world_map

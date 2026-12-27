@@ -8,3 +8,7 @@ release/
 # PC preview build output
 tools/host_preview/.obj/
 tools/host_preview/host_preview
+
+# macOS and editor caches
+.DS_Store
+.cache/

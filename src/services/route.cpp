@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#if defined(BOARD_HAS_PSRAM) && !defined(PLANE_RADAR_HOST)
+#if !defined(PLANE_RADAR_HOST)
 
 #include <Arduino.h>
 #include <ArduinoJson.h>

@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#if defined(RD03_FAST_DISPLAY) && (defined(BOARD_GEEKMAGIC_RD03) || defined(PLANE_RADAR_HOST))
+#if defined(RD03_FAST_DISPLAY)
 #define RADAR_RETAINED
 #endif
 

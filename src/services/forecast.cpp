@@ -76,7 +76,7 @@ bool parse(const char* body, size_t len, Data* out) {
 
 }  // namespace services::forecast
 
-#if defined(BOARD_HAS_PSRAM) && !defined(PLANE_RADAR_HOST)
+#if !defined(PLANE_RADAR_HOST)
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>

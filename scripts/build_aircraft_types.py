@@ -115,7 +115,6 @@ def main():
         "// Source: ICAO Doc 8643 aircraft type designators, via tar1090-db.",
         '#include "data/aircraft_types.h"',
         "",
-        "#if PLANE_RADAR_TYPE_ICONS",
         "namespace data::aircraft_types {",
         "",
         "const TypeEntry kTypes[] = {",
@@ -128,7 +127,6 @@ def main():
         "const size_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);",
         "",
         "}  // namespace data::aircraft_types",
-        "#endif",
         "",
     ]
     OUT.write_text("\n".join(lines))

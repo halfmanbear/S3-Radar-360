@@ -1,4 +1,5 @@
 #pragma once
 typedef int gpio_num_t;
-enum { GPIO_NUM_0 = 0, GPIO_NUM_1 = 1, GPIO_NUM_3 = 3, GPIO_NUM_4 = 4, GPIO_NUM_5 = 5,
-       GPIO_NUM_9 = 9, GPIO_NUM_10 = 10 };
+// The RD03 pins in include/config.h.
+enum { GPIO_NUM_5 = 5, GPIO_NUM_8 = 8, GPIO_NUM_11 = 11, GPIO_NUM_12 = 12, GPIO_NUM_13 = 13,
+       GPIO_NUM_38 = 38 };

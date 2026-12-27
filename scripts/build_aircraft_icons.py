@@ -116,8 +116,7 @@ GLIDER = [mirror([
     (0.16, 0.42), (0.16, 0.48), (0.02, 0.48), (0.00, 0.50),
 ])]
 
-# name, polygons, length in px. The first three are on every board; the rest
-# only where PLANE_RADAR_TYPE_ICONS is set (they take about 300 KB of flash).
+# name, polygons, length in px.
 SHAPES = [
     ("airliner", JET, 20.0),
     ("light", LIGHT, 18.0),
@@ -130,7 +129,6 @@ SHAPES = [
     ("transport", TRANSPORT, 21.0),
     ("glider", GLIDER, 14.0),
 ]
-BASE_SHAPES = 3
 
 
 def render(polys, length_px, heading_deg):
@@ -177,8 +175,6 @@ def main():
     ]
     sheet = Image.new("RGB", (SIZE * 24 * 4, SIZE * 3 * len(SHAPES) * 4), (5, 14, 34))
     for si, (name, polys, length_px) in enumerate(SHAPES):
-        if si == BASE_SHAPES:
-            lines.append("#if PLANE_RADAR_TYPE_ICONS")
         lines.append(f"  {{  // {name}")
         for h in range(HEADINGS):
             fill, outline = render(polys, length_px, h * 360.0 / HEADINGS)
@@ -193,7 +189,7 @@ def main():
                 cell = cell.resize((SIZE * 4, SIZE * 4), Image.NEAREST)
                 sheet.paste(cell, ((h % 24) * SIZE * 4, (si * 3 + h // 24) * SIZE * 4))
         lines.append("  },")
-    lines += ["#endif", "};", "", "}  // namespace data::aircraft_icons", ""]
+    lines += ["};", "", "}  // namespace data::aircraft_icons", ""]
     OUT.write_text("\n".join(lines))
     print(f"{OUT.name}: {len(SHAPES)} shapes x {HEADINGS} headings x {SIZE}x{SIZE}")
     if preview:

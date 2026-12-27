@@ -9,7 +9,6 @@
 /** ICAO type designator -> icon shape (see scripts/build_aircraft_types.py). */
 namespace data::aircraft_types {
 
-#if PLANE_RADAR_TYPE_ICONS
 struct TypeEntry {
   char code[5];
   uint8_t shape;
@@ -30,8 +29,5 @@ inline uint8_t shapeForType(const char* code, uint8_t fallback) {
   }
   return fallback;
 }
-#else
-inline uint8_t shapeForType(const char*, uint8_t fallback) { return fallback; }
-#endif
 
 }  // namespace data::aircraft_types

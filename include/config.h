@@ -3,9 +3,6 @@
 #include <cstdint>
 
 #include <driver/gpio.h>
-#if __has_include(<sdkconfig.h>)
-#include <sdkconfig.h>  // CONFIG_IDF_TARGET_* (absent in the PC preview build)
-#endif
 
 #ifndef PLANE_RADAR_VERSION
 #define PLANE_RADAR_VERSION "0.15.0"
@@ -39,10 +36,8 @@ constexpr unsigned long kWifiDownGraceMs = 4000;
 /** Minimum interval between background reconnect tries. */
 constexpr unsigned long kWifiReconnectIntervalMs = 15000;
 
-// --- Board wiring ---
-// BOOT is the on-board button (active LOW). The display pins are picked so the
-// wires sit next to each other on each board's header.
-#if defined(BOARD_GEEKMAGIC_RD03)
+// --- Board wiring (GeekMagic Radar 360 RD03) ---
+// The function button is active LOW.
 constexpr char kBoardName[] = "GeekMagic Radar 360 RD03";
 constexpr char kWifiResetHint[] = "Hold button 3 sec";
 constexpr gpio_num_t kBootPin = GPIO_NUM_38;  // Function button, independent of IO0
@@ -59,39 +54,6 @@ constexpr bool kDisplaySpi3Wire = false;
 constexpr bool kWebFirmwareUpdate = true;
 constexpr char kUpdateTarget[] = "rd03";
 constexpr uint32_t kUpdateSlotLength = 0x300000;
-#else
-constexpr char kWifiResetHint[] = "Hold BOOT 3 sec";
-constexpr uint8_t kDisplayMountQuarterTurns = 0;
-constexpr float kDisplayMountTrimDeg = 0.0f;
-constexpr bool kDisplayBacklightInvert = false;
-constexpr bool kDisplaySpi3Wire = true;
-constexpr bool kWebFirmwareUpdate = true;
-constexpr uint32_t kUpdateSlotLength = 0x1C0000;
-#if CONFIG_IDF_TARGET_ESP32S3
-constexpr char kUpdateTarget[] = "s3supermini";
-// ESP32-S3 SuperMini: 3V3, GND, 13, 12, 11, 10, 9, 8 are one row of the header.
-constexpr char kBoardName[] = "ESP32-S3 SuperMini";
-constexpr gpio_num_t kBootPin = GPIO_NUM_0;
-constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_13;
-constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_12;  // display SCL
-constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_11;  // display SDA
-constexpr gpio_num_t kDisplayPinCs = GPIO_NUM_10;
-constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_9;
-constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_8;
-#else
-constexpr char kUpdateTarget[] = "supermini";
-// ESP32-C3 Super Mini.
-constexpr char kBoardName[] = "ESP32-C3 Super Mini";
-constexpr gpio_num_t kBootPin = GPIO_NUM_9;
-constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_0;
-constexpr gpio_num_t kDisplayPinCs = GPIO_NUM_1;
-constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_10;
-constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_3;  // display SDA
-constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_4;  // display SCL
-/** Backlight (BL / BLK pin), PWM dimmed. Leave unconnected for always-on. */
-constexpr gpio_num_t kDisplayPinBl = GPIO_NUM_5;
-#endif
-#endif
 /** Hold the button this long to erase Wi-Fi and settings. */
 constexpr unsigned long kBootResetHoldMs = 20000UL;
 /** Holding this long steps to the next range, without waiting for release. */

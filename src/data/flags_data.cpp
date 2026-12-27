@@ -2,7 +2,6 @@
 // https://github.com/lipis/flag-icons). Do not edit.
 #include "data/flags.h"
 
-#if PLANE_RADAR_FLAGS
 namespace data::flags {
 
 const Flag kFlags[257] = {
@@ -3608,4 +3607,3 @@ const Flag kFlags[257] = {
 const size_t kFlagCount = 257;
 
 }  // namespace data::flags
-#endif

@@ -47,10 +47,8 @@ struct Aircraft {
   char alt[12];
   /** Transponder code, such as "7000" ("" if the feed gave none). */
   char squawk[5];
-#if PLANE_RADAR_TYPE_ICONS
   /** Full type name from the feed's database, such as "AIRBUS A-320neo". */
   char desc[28];
-#endif
 };
 
 constexpr uint8_t kSquawkHijack = 1;   // 7500

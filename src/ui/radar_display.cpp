@@ -37,14 +37,14 @@
 /*
  * Rendering model
  * ---------------
- * A full 360x360 RGB565 frame is 259 KB - more than an ESP32-C3 can spare next
+ * A full 360x360 RGB565 frame is 259 KB - too much internal RAM to spare next
  * to Wi-Fi and TLS. So each frame is described once (buildFrame: positions,
  * colours, tag layout) and then rasterised in kBandCount horizontal strips
  * that share one small sprite. Every strip is complete before it is pushed, so
  * the panel never shows an erase/redraw gap.
  *
- * The C3 has no FPU, so the per-pixel work (rings, dots, icons, blending) is
- * integer only; floats are confined to the per-aircraft projection.
+ * The per-pixel work (rings, dots, icons, blending) is integer only; floats
+ * are confined to the per-aircraft projection.
  */
 
 namespace ui {
@@ -659,11 +659,7 @@ void formatCard(const Aircraft& plane, const PlaneItem& item) {
   c = Card{};
   snprintf(c.call, sizeof(c.call), "%s", plane.callsign[0] ? plane.callsign : "-");
   snprintf(c.reg, sizeof(c.reg), "%s", plane.registration);
-#if PLANE_RADAR_TYPE_ICONS
   snprintf(c.type, sizeof(c.type), "%s", plane.desc[0] ? plane.desc : plane.type);
-#else
-  snprintf(c.type, sizeof(c.type), "%s", plane.type);
-#endif
   units::altitudeCard(plane.alt_ft, radar::altUnit(), c.alt, sizeof(c.alt));
   c.climb = item.climb;
   if (plane.gs_knots > 0.5f) {

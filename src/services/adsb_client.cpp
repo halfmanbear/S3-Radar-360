@@ -8,9 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
-#if defined(BOARD_HAS_PSRAM)
 #include <esp_heap_caps.h>
-#endif
 #include "services/radar_location.h"
 #include "ui/radar_range.h"
 
@@ -68,7 +66,6 @@ constexpr float kWideRequestRadiusKm = 50.0f;  // the 50 km range and up
 /** Limit for the request in progress (only the fetch task touches it). */
 unsigned long s_timeout_ms = kRequestTimeoutMs;
 
-#if defined(BOARD_HAS_PSRAM)
 /**
  * The parsed reply (some 60 KB for 250 aircraft at the widest range) lives in
  * PSRAM so it never squeezes the internal heap the display and TLS need.
@@ -85,7 +82,6 @@ struct PsramAllocator : ArduinoJson::Allocator {
   }
 };
 PsramAllocator s_json_allocator;
-#endif
 
 constexpr unsigned long kMinFetchSpacingMs = 1100;
 
@@ -328,11 +324,7 @@ bool fetchFrom(const Source& src, const Query& query) {
   trace::mark(trace::kAdsb, trace::kAdsbParse);
   PollingSocketSource source(http, *stream, millis());
   BodyReader body(source, framing, http.getSize());
-#if defined(BOARD_HAS_PSRAM)
   JsonDocument doc(&s_json_allocator);
-#else
-  JsonDocument doc;
-#endif
   const DeserializationError err =
       deserializeJson(doc, body, DeserializationOption::Filter(filter));
   // Read off the terminating chunk the parser stopped short of, so the socket

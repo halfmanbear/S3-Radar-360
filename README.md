@@ -6,7 +6,7 @@ A live aircraft radar for the **[GeekMagic Radar 360 (RD03)](#install-the-firmwa
 
 *Rendered with the firmware's own drawing code (see [PC preview](#pc-preview)) from captured live traffic, a real RainViewer rain frame and an OpenStreetMap map. The police helicopter, air ambulance and military aircraft in the right-hand picture are simulated.*
 
-S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork moves it to the RD03 and adds:
+S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork runs on the RD03 only, and adds:
 
 - RD03 board support: its 16 MB flash layout, 8 MB PSRAM and function button.
 - Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast and a rain scale.
@@ -26,7 +26,6 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 - [The web page](#the-web-page): [locations](#locations), [map](#the-map), [aircraft options](#aircraft-options), [weather, sweep and clock](#weather-sweep-and-clock), [themes](#colour-themes), [updates](#updating-the-firmware), [health](#device-health), [network](#network-settings)
 - [Troubleshooting](#troubleshooting)
 - [Build from source](#build-from-source)
-- [SuperMini boards](#supermini-boards)
 
 ## Features
 
@@ -252,7 +251,7 @@ Things to know:
 - Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
 - Deleting a map frees its space only once every map stored after it is also removed.
 
-At 50 km and beyond, the radar draws a simpler built-in map instead, with no download needed: coastlines, lakes and country borders from Natural Earth 1:50m, and cities of 150,000 people or more and capitals from Natural Earth 1:10m. The **Coastline and lakes**, **Borders** and **Town names** switches apply to it too. This map is on the RD03 only; the SuperMini boards have no room for it.
+At 50 km and beyond, the radar draws a simpler built-in map instead, with no download needed: coastlines, lakes and country borders from Natural Earth 1:50m, and cities of 150,000 people or more and capitals from Natural Earth 1:10m. The **Coastline and lakes**, **Borders** and **Town names** switches apply to it too.
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
@@ -367,7 +366,7 @@ For more detail, read the [serial log](#serial-log).
 
 ### Status of the RD03 build
 
-CI builds the RD03 firmware for inspection, but the release workflow publishes RD03 files only after the build passes these checks on hardware:
+CI builds the RD03 firmware for inspection. A release tag makes a draft release with the RD03 files, which is published only after the build passes these checks on hardware:
 
 - [x] Display alignment at web rotation 0°, function button, Wi-Fi, map upload and weather
 - [x] Browser update
@@ -390,13 +389,13 @@ python3 scripts/package_update.py rd03 0.15.6 .pio/build/rd03/firmware.bin plane
 
 The `rd03` build uses the faster display mode, which keeps the last frame in PSRAM and sends only the parts of the screen that changed; **Device health** reports it next to the redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
 
-Pushing a tag such as `v1.0.0` makes GitHub Actions build every target and attach the SuperMini files to a release.
+Pushing a tag such as `v1.0.0` makes GitHub Actions build the firmware and make a draft release with the full image, the update package and their SHA-256 sums. Radars see it only once the draft is published.
 
 ### Where things are
 
 | Path | Contents |
 |---|---|
-| `include/config.h` | Pins for each board, default location, timings, the release repository |
+| `include/config.h` | Pins, default location, timings, the release repository |
 | `platformio.ini` | Build targets |
 | `partitions/rd03.csv` | RD03 flash layout: two firmware slots and map storage |
 | `src/ui/radar_display.cpp` | Radar drawing |
@@ -416,7 +415,7 @@ Pushing a tag such as `v1.0.0` makes GitHub Actions build every target and attac
 
 ### How it draws
 
-- A full 360×360 frame is 259 KB. Each frame is drawn in horizontal strips that share one 32 KB buffer, so the same code also runs on boards without PSRAM.
+- A full 360×360 frame is 259 KB. Each frame is drawn in horizontal strips that share one 32 KB buffer, so it never needs a full frame of internal memory.
 - On the RD03, the faster display mode keeps the previous frame and the static background in PSRAM, and sends only the tiles that changed. The map's lines are recorded once and replayed until the map, range or colours change.
 - Encrypted connections keep their buffers in PSRAM, which leaves internal memory free for the display's DMA buffers.
 - Per-pixel work (rings, lines, icons, blending) uses integers only. Aircraft icons are pre-rotated at build time.
@@ -494,7 +493,7 @@ Fields accepted by `/api/settings`:
 |---|---|
 | `pos` | `latitude,longitude` (separate `lat` and `lon` also work) |
 | `place_add`, `place_go`, `place_del` | Save the current centre under a name; jump to saved location N; remove saved location N |
-| `range` | Range preset, 0–6 (5 to 200 km; 0–3 on the C3) |
+| `range` | Range preset, 0–6 (5 to 200 km) |
 | `mil`, `miles`, `runways`, `ground` | 0 or 1 |
 | `min_alt`, `max_alt` | Altitude limits in feet, 0 = none (up to 60000) |
 | `max_ac` | Most aircraft shown, 1–64 |
@@ -512,27 +511,6 @@ Fields accepted by `/api/settings`:
 | `timezone` | `utc` or `uk` |
 | `name`, `port` | Device name; web server port |
 | `backup_ssid`, `backup_pass` | Backup Wi-Fi network; an empty `backup_ssid` removes it. State gives `backup_ssid` only, never the password |
-
-## SuperMini boards
-
-The firmware still builds for the hand-wired boards from C3-Radar: `supermini` (ESP32-C3 Super Mini) and `s3supermini` (ESP32-S3 SuperMini), each with a 2.1" GC9B72 360×360 SPI panel. This fork does not test them on hardware; see [C3-Radar](https://github.com/ShadowStacker/C3-Radar) for their full guide and releases. They use the board's **BOOT** button. The C3 has no PSRAM, so it has no weather page, stops at the 25 km range, and a single tap changes range at once.
-
-| Display pin | ESP32-C3 Super Mini | ESP32-S3 SuperMini |
-|---|---|---|
-| VCC | **3V3** (do not use 5 V) | **3V3** (do not use 5 V) |
-| GND | GND | GND |
-| SCL | GPIO 4 | GPIO 12 |
-| SDA | GPIO 3 | GPIO 11 |
-| CS | GPIO 1 | GPIO 10 |
-| DC | GPIO 10 | GPIO 9 |
-| RST (RES) | GPIO 0 | GPIO 8 |
-| BL (BLK) | GPIO 5 (optional) | GPIO 13 (optional) |
-
-```bash
-pio run -e supermini -t upload
-```
-
-If red and blue are swapped on a DIY panel, set `kDisplayRgbOrder` to `false` in `include/config.h` and rebuild.
 
 ## Credits and licence
 

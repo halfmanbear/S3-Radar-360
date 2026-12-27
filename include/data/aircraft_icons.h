@@ -3,19 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 
-/** Boards with room for the type-specific icons (about 300 KB of flash). */
-#if defined(BOARD_GEEKMAGIC_RD03) || defined(PLANE_RADAR_HOST)
-#define PLANE_RADAR_TYPE_ICONS 1
-#else
-#define PLANE_RADAR_TYPE_ICONS 0
-#endif
-
 /** Pre-rotated aircraft silhouettes (see scripts/build_aircraft_icons.py). */
 namespace data::aircraft_icons {
 
 constexpr int kIconSize = 25;
 constexpr int kHeadingCount = 72;  // 5 degree steps
-constexpr int kShapeCount = PLANE_RADAR_TYPE_ICONS ? 10 : 3;
+constexpr int kShapeCount = 10;
 
 enum Shape : uint8_t {
   kShapeJet = 0,  // airliner
