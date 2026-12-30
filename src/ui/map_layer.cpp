@@ -38,15 +38,30 @@ int32_t s_shift_x = 0;
 int32_t s_shift_y = 0;
 bool s_drawable = false;
 uint8_t s_toggles = 0;
+/** Zoomed out past radar::kMapMaxOuterKm on a wide map: minor features hidden. */
+bool s_wide = false;
 
 /** A line record that is on screen, with its screen-row span for strip culling. */
 struct Visible {
   uint32_t offset;
   int16_t y0, y1;
 };
-constexpr size_t kMaxVisible = 1200;
-Visible s_visible[kMaxVisible];
+// The wide ranges see thousands of records, so the cache lives in PSRAM.
+constexpr size_t kMaxVisible = 6000;
+Visible* s_visible = nullptr;
+size_t s_visible_cap = 0;
 size_t s_visible_count = 0;
+
+void allocVisible() {
+  if (s_visible != nullptr) return;
+#ifdef PLANE_RADAR_HOST
+  s_visible = static_cast<Visible*>(malloc(kMaxVisible * sizeof(Visible)));
+#else
+  s_visible = static_cast<Visible*>(
+      heap_caps_malloc(kMaxVisible * sizeof(Visible), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
+  s_visible_cap = s_visible != nullptr ? kMaxVisible : 0;
+}
 /** More visible records than fit the cache: draw straight from the map instead. */
 bool s_overflow = false;
 
@@ -107,7 +122,7 @@ canvas::LineStyle styleFor(uint8_t layer) {
     case kLayerLake:
       return {pal.lake, static_cast<uint8_t>(s_world ? 31 : 22), false};
     case kLayerRiver:
-      return {pal.river, 22, false};
+      return {pal.river, static_cast<uint8_t>(s_world ? 26 : 22), false};
     case kLayerBorder:
       return {pal.border, static_cast<uint8_t>(s_world ? 32 : 24), !s_world};
     case kLayerTrunk:
@@ -138,7 +153,13 @@ uint32_t crc32(const uint8_t* data, size_t len) {
 
 bool validate(const uint8_t* blob, size_t max_len, Info* out, const char* magic) {
   if (blob == nullptr || max_len < kHeaderSize || memcmp(magic != nullptr ? magic : reinterpret_cast<const char*>(blob), "C3MP", 4) != 0 ||
-      blob[4] != kVersion) {
+      blob[4] < kVersionMin || blob[4] > kVersion) {
+    return false;
+  }
+  // Version 1 leaves these 0; a version 2 map must fill them in.
+  const uint8_t meters_per_unit = blob[5] != 0 ? blob[5] : 2;
+  const uint32_t reach_m = rd32(blob + 28) != 0 ? rd32(blob + 28) : 40000;
+  if ((blob[4] >= 2 && (blob[5] == 0 || rd32(blob + 28) == 0)) || reach_m > 32767u * meters_per_unit) {
     return false;
   }
   const uint32_t total = rd32(blob + 8);
@@ -179,6 +200,8 @@ bool validate(const uint8_t* blob, size_t max_len, Info* out, const char* magic)
     out->lat = static_cast<int32_t>(rd32(blob + 16)) * 1e-7;
     out->lon = static_cast<int32_t>(rd32(blob + 20)) * 1e-7;
     out->bytes = total;
+    out->meters_per_unit = meters_per_unit;
+    out->reach_km = static_cast<float>(reach_m) / 1000.0f;
   }
   return true;
 }
@@ -257,11 +280,15 @@ void buildMask(int half_lon) {
     if (l.layer > kLayerLake || worldY(l.max_lat) >= side) continue;
     int16_t left = l.min_lon - s_world_lon, right = l.max_lon - s_world_lon;
     if (left <= right && (right < -half_lon || left > half_lon)) continue;
-    auto p = wm::kPoints + 2*l.first;
-    for (int j = 1; j < l.count; ++j, p += 2) {
-      int a = worldX(p[0]), b = worldX(p[2]);
+    const int8_t* step = wm::kSteps + 2*l.first;
+    int16_t lon = l.lon, lat = l.lat;
+    for (int j = 1; j < l.count; ++j, step += 2) {
+      const int16_t lon0 = lon, lat0 = lat;
+      lon = static_cast<int16_t>(lon + step[0]);
+      lat = static_cast<int16_t>(lat + step[1]);
+      int a = worldX(lon0), b = worldX(lon);
       if (abs(a-b) > 8*side) continue;
-      int top = worldY(p[1]), bottom = worldY(p[3]);
+      int top = worldY(lat0), bottom = worldY(lat);
       for (int x = std::max(0, std::min(a,b)); x < std::min(side, std::max(a,b)); ++x) {
         int y = top + int(int64_t(bottom-top)*(x-a)/(b-a));
         if (y < side) land[std::max(0,y)*(side/8)+x/8] ^= 1 << (x%8);
@@ -287,14 +314,15 @@ void prepareWorld() {
   const int half_lat = static_cast<int>(kCx / px_per_unit) + 8;
   const int half_lon = static_cast<int>(kCx / (px_per_unit * cos_lat)) + 8;
   if (s_toggles & kShowWater) buildMask(half_lon);
+  const bool detail = radar::rangeCurrent().outer_km <= radar::kWorldDetailMaxOuterKm;
   for (size_t i = 0; i < wm::kLineCount; ++i) {
     const wm::Line& line = wm::kLines[i];
-    if (!layerEnabled(line.layer, s_toggles)) continue;
+    if (!layerEnabled(line.layer, s_toggles) || (line.detail && !detail)) continue;
     if (line.max_lat < s_world_lat - half_lat || line.min_lat > s_world_lat + half_lat) continue;
     const int16_t d0 = static_cast<int16_t>(static_cast<uint16_t>(line.min_lon - s_world_lon));
     const int16_t d1 = static_cast<int16_t>(static_cast<uint16_t>(line.max_lon - s_world_lon));
     if (d0 <= d1 && (d1 < -half_lon || d0 > half_lon)) continue;
-    if (s_visible_count >= kMaxVisible) break;
+    if (s_visible_count >= s_visible_cap) break;
     Visible& v = s_visible[s_visible_count++];
     v.offset = static_cast<uint32_t>(i);
     v.y0 = static_cast<int16_t>(std::max(worldY(line.max_lat), 0));
@@ -333,13 +361,15 @@ bool clipToScreen(int& x0, int& y0, int& x1, int& y1) {
 
 void drawWorldRun(const data::world_map::Line& line) {
   const canvas::LineStyle style = styleFor(line.layer);
-  const int16_t* pt = data::world_map::kPoints + 2 * line.first;
-  int px = worldX(pt[0]);
-  int py = worldY(pt[1]);
-  for (uint32_t k = 1; k < line.count; ++k) {
-    pt += 2;
-    const int x = worldX(pt[0]);
-    const int y = worldY(pt[1]);
+  const int8_t* step = data::world_map::kSteps + 2 * line.first;
+  int16_t lon = line.lon, lat = line.lat;
+  int px = worldX(lon);
+  int py = worldY(lat);
+  for (uint32_t k = 1; k < line.count; ++k, step += 2) {
+    lon = static_cast<int16_t>(lon + step[0]);
+    lat = static_cast<int16_t>(lat + step[1]);
+    const int x = worldX(lon);
+    const int y = worldY(lat);
     if (k + 1 < line.count && std::abs(x - px) + std::abs(y - py) < 2) continue;
     if (std::abs(x - px) > 8 * radar::kSize) {  // wrapped round the world
       px = x;
@@ -383,24 +413,28 @@ void prepare(uint8_t toggles) {
   s_overflow = false;
   s_drawable = false;
   s_toggles = toggles;
-  s_world = radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm;
+  allocVisible();
+  const float outer_km = radar::rangeCurrent().outer_km;
+  s_wide = outer_km > radar::kMapMaxOuterKm;
+  // Past the full-detail ranges a stored map is used only while it still
+  // reaches the screen edge; otherwise it would be a patch in the middle.
+  s_world = outer_km > radar::kMapWideMaxOuterKm ||
+            (s_wide && (s_blob == nullptr || s_info.reach_km - centerOffsetKm() < outer_km));
   if (s_world) {
     if (toggles != 0) prepareWorld();
     return;
   }
-  // Zoomed out past the map's own reach, it would be a small patch in the middle.
-  if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm ||
-      radar::rangeCurrent().outer_km > radar::kMapMaxOuterKm) {
+  if (s_blob == nullptr || toggles == 0 || centerOffsetKm() > kMaxCenterOffsetKm) {
     return;
   }
 
-  const float px_per_km = static_cast<float>(radar::kGridOuterRadius) /
-                          radar::rangeCurrent().outer_km;
-  const float px_per_unit = px_per_km * kMetersPerUnit / 1000.0f;
+  const float meters_per_unit = s_info.meters_per_unit;
+  const float px_per_km = static_cast<float>(radar::kGridOuterRadius) / outer_km;
+  const float px_per_unit = px_per_km * meters_per_unit / 1000.0f;
   s_q16 = static_cast<int32_t>(lroundf(px_per_unit * 65536.0f));
   // Map centre relative to the radar centre, in map units.
   const float lat = static_cast<float>(services::location::lat());
-  const float units_per_deg = kKmPerDeg * 1000.0f / kMetersPerUnit;
+  const float units_per_deg = kKmPerDeg * 1000.0f / meters_per_unit;
   s_shift_x = static_cast<int32_t>(
       lroundf(static_cast<float>(s_info.lon - services::location::lon()) *
               units_per_deg * cosf(lat * kDegToRad)));
@@ -417,7 +451,7 @@ void prepare(uint8_t toggles) {
     const uint32_t n = rd16(rec + 2);
     const uint32_t this_off = off;
     off += kLineHeader + n * 4;
-    if (n < 2 || !layerEnabled(rec[0], toggles)) {
+    if (n < 2 || !layerEnabled(rec[0], toggles) || (s_wide && rec[1] != 0)) {
       continue;
     }
     const int x0 = toScreenX(rdS16(rec + 4));
@@ -427,7 +461,7 @@ void prepare(uint8_t toggles) {
     if (x1 < lo || x0 > hi || y_bottom < lo || y_top > hi) {
       continue;
     }
-    if (s_visible_count >= kMaxVisible) {
+    if (s_visible_count >= s_visible_cap) {
       // Stopping here would silently drop the layers stored last in the file
       // (roads, runways), so draw from the whole map instead.
       s_overflow = true;
@@ -495,7 +529,7 @@ void drawLines() {
     const uint8_t* rec = s_blob + off;
     const uint32_t n = rd16(rec + 2);
     off += kLineHeader + n * 4;
-    if (n < 2 || !layerEnabled(rec[0], s_toggles)) {
+    if (n < 2 || !layerEnabled(rec[0], s_toggles) || (s_wide && rec[1] != 0)) {
       continue;
     }
     const int y_top = toScreenY(rdS16(rec + 10));
@@ -557,6 +591,10 @@ size_t collectLabels(LabelCandidate* out, size_t max_out) {
       continue;
     }
     if (layer == kLayerTown && rec[1] < min_town_rank) {
+      continue;
+    }
+    // Zoomed out on a wide map, only airports with an IATA code are named.
+    if (layer == kLayerAirfield && s_wide && rec[1] == 0) {
       continue;
     }
     const int x = toScreenX(rdS16(rec + 2));

@@ -8,14 +8,20 @@
  * under the radar. The data is a compact blob prepared by the web page from
  * OpenStreetMap and stored in flash; it is read in place, never copied to RAM.
  *
- * Blob layout (little-endian), coordinates in 2 m units east / north of the
+ * Blob layout (little-endian), coordinates in map units east / north of the
  * map centre:
- *   header (32 bytes): "C3MP", u8 version, u8 0, u16 0, u32 total_size,
- *                      u32 crc32(of everything after the header),
- *                      i32 lat_e7, i32 lon_e7, u32 line_bytes, u32 0
- *   lines:  { u8 layer, u8 0, u16 n, i16 min_x, min_y, max_x, max_y,
+ *   header (32 bytes): "C3MP", u8 version, u8 metres_per_unit, u16 0,
+ *                      u32 total_size, u32 crc32(of everything after the header),
+ *                      i32 lat_e7, i32 lon_e7, u32 line_bytes, u32 reach_m
+ *   lines:  { u8 layer, u8 detail, u16 n, i16 min_x, min_y, max_x, max_y,
  *             n * { i16 x, i16 y } } ...
  *   labels: { u8 layer, u8 rank, i16 x, i16 y, u8 len, char text[len] } ...
+ *
+ * Version 1: metres_per_unit, detail and reach_m are 0, meaning 2 m units, no
+ * detail flags and a 40 km reach. Version 2 (wide maps): reach_m is how far the
+ * map extends from its centre; detail 1 marks a minor feature (trunk road,
+ * canal, small lake, runway) drawn only up to radar::kMapMaxOuterKm; an
+ * airfield label's rank is 1 for an airport with an IATA code, else 0.
  */
 namespace ui::map {
 
@@ -47,8 +53,8 @@ enum Toggle : uint8_t {
 };
 
 constexpr size_t kHeaderSize = 32;
-constexpr uint8_t kVersion = 1;
-constexpr float kMetersPerUnit = 2.0f;
+constexpr uint8_t kVersion = 2;     // newest version understood
+constexpr uint8_t kVersionMin = 1;  // oldest version understood
 /** A stored map further than this from the radar centre is not drawn. */
 constexpr float kMaxCenterOffsetKm = 30.0f;
 
@@ -57,6 +63,9 @@ struct Info {
   double lat = 0.0;
   double lon = 0.0;
   uint32_t bytes = 0;
+  float meters_per_unit = 2.0f;
+  /** How far the map extends from its centre (half the side of its square). */
+  float reach_km = 40.0f;
 };
 
 uint32_t crc32(const uint8_t* data, size_t len);
@@ -80,7 +89,8 @@ float centerOffsetKm();
 void prepare(uint8_t toggles);
 /**
  * true when the last prepare() picked the built-in world map (ranges past
- * radar::kMapMaxOuterKm), which needs no downloaded map.
+ * radar::kMapWideMaxOuterKm, or past radar::kMapMaxOuterKm when the stored map
+ * does not reach the screen edge), which needs no downloaded map.
  */
 bool worldMode();
 

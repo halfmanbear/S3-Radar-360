@@ -242,7 +242,8 @@ function fill(s){
     tk.appendChild(d)});
   const m=s.map;
   const kb=n=>Math.max(1,Math.round(n/1024))+' KB',others=m.count-(m.present?1:0);
-  $('mapstat').textContent=(m.present?'Map for this location: '+kb(m.bytes)+(m.offset_km>5?' (made '+m.offset_km+' km away)':''):
+  $('mapstat').textContent=(m.present?'Map for this location: '+kb(m.bytes)+(m.offset_km>5?' (made '+m.offset_km+' km away)':'')+
+    (m.reach_km<60?' (older map: download again to see it at 50 km)':''):
     'No map for this location')+(others>0?' · '+others+' more stored for other locations':'')+
     ' · '+kb(m.free)+' free of '+kb(m.capacity);
   fillPlaces(s);
@@ -623,7 +624,9 @@ $('fwupload').onclick=()=>{
 // heavy happens here in the browser; the radar only stores and draws the result.
 const MAP_SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-const MAP_KM=40,MAP_UNIT_M=2,MAP_CHUNK=48;
+// Full detail within MAP_KM of the centre; major features only out to MAP_KM_WIDE,
+// for the 50 km range. 4 m units keep MAP_KM_WIDE inside int16.
+const MAP_KM=40,MAP_KM_WIDE=75,MAP_UNIT_M=4,MAP_CHUNK=48;
 async function osmQuery(q){
   const body='data='+encodeURIComponent('[out:json][timeout:90];'+q);
   let err=new Error('no map server reachable');
@@ -660,39 +663,48 @@ function mapSimplify(pts,tol){
   return pts.filter((p,i)=>keep[i]);
 }
 function mapEncode(lines,labels,tol,lat,lon){
-  const lim=MAP_KM*1000/MAP_UNIT_M+1000,recs=[];let lineBytes=0;
+  const lim=MAP_KM_WIDE*1000/MAP_UNIT_M+250,inner=MAP_KM*1000/MAP_UNIT_M,recs=[];let lineBytes=0;
+  const zone=p=>Math.abs(p[0])>lim||Math.abs(p[1])>lim?2:Math.abs(p[0])>inner||Math.abs(p[1])>inner?1:0;
   for(const ln of[...lines].sort((a,b)=>a.layer-b.layer)){
-    // Cut the line into runs that lie inside the map area.
-    const runs=[];let run=[];
+    // Cut the line into runs inside the map area, starting a new run (sharing
+    // the point) where it crosses into or out of the full-detail area.
+    const runs=[];let run=[],rz=-1;
     for(const p of ln.pts){
-      if(Math.abs(p[0])<=lim&&Math.abs(p[1])<=lim)run.push(p);
-      else{if(run.length>1)runs.push(run);run=[]}
+      const z=zone(p);
+      if(z===2){if(run.length>1)runs.push({pts:run,z:rz});run=[];rz=-1;continue}
+      if(rz>=0&&z!==rz){
+        if(run.length>0)run.push(p);
+        if(run.length>1)runs.push({pts:run,z:rz});
+        run=[p];rz=z;continue;
+      }
+      run.push(p);rz=z;
     }
-    if(run.length>1)runs.push(run);
+    if(run.length>1)runs.push({pts:run,z:rz});
     for(const r of runs){
       const pts=[];
-      for(const p of mapSimplify(r,tol)){
+      // Outside the full-detail area a pixel is far bigger: simplify harder.
+      for(const p of mapSimplify(r.pts,r.z?tol*4:tol)){
         const q=[Math.round(p[0]),Math.round(p[1])],l=pts[pts.length-1];
         if(!l||l[0]!==q[0]||l[1]!==q[1])pts.push(q);
       }
       // Short pieces keep each record's bounding box tight for fast culling.
       for(let i=0;i<pts.length-1;i+=MAP_CHUNK-1){
         const part=pts.slice(i,i+MAP_CHUNK);
-        recs.push({layer:ln.layer,part});lineBytes+=12+part.length*4;
+        recs.push({layer:ln.layer,fine:ln.fine?1:0,part});lineBytes+=12+part.length*4;
       }
     }
   }
   let labelBytes=0;for(const l of labels)labelBytes+=7+l.text.length;
   const out=new Uint8Array(32+lineBytes+labelBytes),dv=new DataView(out.buffer);
-  out.set([67,51,77,80,1]);                       // "C3MP", version 1
+  out.set([67,51,77,80,2,MAP_UNIT_M]);            // "C3MP", version 2, metres per unit
   dv.setUint32(8,out.length,true);
   dv.setInt32(16,Math.round(lat*1e7),true);dv.setInt32(20,Math.round(lon*1e7),true);
-  dv.setUint32(24,lineBytes,true);
+  dv.setUint32(24,lineBytes,true);dv.setUint32(28,MAP_KM_WIDE*1000,true);
   let o=32;
   for(const r of recs){
     let x0=32767,y0=32767,x1=-32768,y1=-32768;
     for(const p of r.part){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1])}
-    out[o]=r.layer;dv.setUint16(o+2,r.part.length,true);
+    out[o]=r.layer;out[o+1]=r.fine;dv.setUint16(o+2,r.part.length,true);
     dv.setInt16(o+4,x0,true);dv.setInt16(o+6,y0,true);dv.setInt16(o+8,x1,true);dv.setInt16(o+10,y1,true);
     o+=12;
     for(const p of r.part){dv.setInt16(o,p[0],true);dv.setInt16(o+2,p[1],true);o+=4}
@@ -706,66 +718,80 @@ function mapEncode(lines,labels,tol,lat,lon){
   return out;
 }
 async function buildMap(lat,lon,maxBytes,say){
-  const dlat=MAP_KM/111,dlon=MAP_KM/(111*Math.cos(lat*Math.PI/180));
-  const B='('+[lat-dlat,lon-dlon,lat+dlat,lon+dlon].map(v=>v.toFixed(5)).join(',')+')';
-  // Same flat projection as the firmware: metres east / north of the centre.
-  const k=111000/MAP_UNIT_M,cosLat=Math.cos(lat*Math.PI/180);
+  const cosLat=Math.cos(lat*Math.PI/180);
+  const box=km=>'('+[lat-km/111,lon-km/(111*cosLat),lat+km/111,lon+km/(111*cosLat)].map(v=>v.toFixed(5)).join(',')+')';
+  // B: full detail. W: the wide area, major features only (drawn at 50 km).
+  const B=box(MAP_KM),W=box(MAP_KM_WIDE);
+  // Same flat projection as the firmware: map units east / north of the centre.
+  const k=111000/MAP_UNIT_M;
   const P=p=>[(p.lon-lon)*k*cosLat,(p.lat-lat)*k];
-  const lines=[],labels=[],skipped=[];
+  const lines=[],labels=[],skipped=[],seen=new Set();
+  // Queries overlap (the wide area holds the detailed one): keep each element once.
+  const fresh=els=>els.filter(e=>{const id=e.type+e.id;if(seen.has(id))return false;seen.add(id);return true});
   const geoms=e=>e.type==='way'?(e.geometry?[e.geometry]:[]):
     (e.members||[]).filter(m=>m.geometry&&m.role!=='inner').map(m=>m.geometry);
-  const add=(layer,els,minLen)=>{for(const e of els)for(const g of geoms(e)){
+  // minM: skip outlines shorter than this many metres. fine: hidden at 50 km.
+  const add=(layer,els,minM,fine)=>{for(const e of els)for(const g of geoms(e)){
     const pts=g.filter(Boolean).map(P);
-    if(minLen){let len=0;for(let i=1;i<pts.length;i++)len+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);
-      if(len<minLen)continue}
-    lines.push({layer,pts})}};
+    if(minM){let len=0;for(let i=1;i<pts.length;i++)len+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);
+      if(len*MAP_UNIT_M<minM)continue}
+    lines.push({layer,pts,fine})}};
   const step=async(label,fn)=>{say('Downloading '+label+'\u2026');try{await fn()}catch(e){skipped.push(label)}};
   const ascii=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7E]/g,'').trim().slice(0,19);
+  const water=(bb,way,rel)=>osmQuery('(way["natural"="water"](if:length()>'+way+')'+bb+
+    ';relation["natural"="water"](if:length()>'+rel+')'+bb+';);out geom;');
 
-  await step('coastline',async()=>add(0,await osmQuery('way["natural"="coastline"]'+B+';out geom;')));
+  await step('coastline',async()=>add(0,fresh(await osmQuery('way["natural"="coastline"]'+W+';out geom;'))));
   await step('lakes',async()=>{
+    add(1,fresh(await water(W,12000,12000)),3000);  // large lakes, whole area
     let w;
-    try{w=await osmQuery('(way["natural"="water"](if:length()>4000)'+B+';relation["natural"="water"](if:length()>6000)'+B+';);out geom;')}
+    try{w=await water(B,4000,6000)}
     catch(e){w=await osmQuery('(way["natural"="water"]["name"]'+B+';relation["natural"="water"]["name"]'+B+';);out geom;')}
-    add(1,w,1500);                                 // outlines of 3 km or more
+    add(1,fresh(w),3000,true);                     // outlines of 3 km or more
   });
-  await step('rivers',async()=>add(2,await osmQuery('way["waterway"~"^(river|canal)$"]'+B+';out geom;')));
-  await step('borders',async()=>add(3,await osmQuery(
-    'relation["boundary"="administrative"]["admin_level"~"^(2|4)$"]'+B+';way(r)'+B+'["maritime"!="yes"];out geom;')));
+  await step('rivers',async()=>{
+    add(2,fresh(await osmQuery('way["waterway"="river"]'+W+';out geom;')));
+    add(2,fresh(await osmQuery('way["waterway"="canal"]'+B+';out geom;')),0,true);
+  });
+  await step('borders',async()=>add(3,fresh(await osmQuery(
+    'relation["boundary"="administrative"]["admin_level"~"^(2|4)$"]'+W+';way(r)'+W+'["maritime"!="yes"];out geom;'))));
   await step('roads',async()=>{
-    for(const e of await osmQuery('way["highway"~"^(motorway|trunk)$"]'+B+';out geom;'))
-      add(e.tags&&e.tags.highway==='motorway'?5:4,[e]);
+    add(5,fresh(await osmQuery('way["highway"="motorway"]'+W+';out geom;')));
+    add(4,fresh(await osmQuery('way["highway"="trunk"]'+B+';out geom;')),0,true);
   });
   await step('towns and airfields',async()=>{
-    const els=await osmQuery('(node["place"~"^(city|town|village)$"]["name"]'+B+';way["aeroway"="runway"]'+B+
-      ';nwr["aeroway"="aerodrome"]'+B+';);out geom;');
-    const towns=[],fields=[];
-    for(const e of els){
+    const els=[...await osmQuery('(node["place"~"^(city|town)$"]["name"]'+W+';nwr["aeroway"="aerodrome"]["iata"]'+W+';);out geom;'),
+      ...await osmQuery('(node["place"="village"]["name"]'+B+';way["aeroway"="runway"]'+B+';nwr["aeroway"="aerodrome"]'+B+';);out geom;')];
+    const towns=[],fields=[],lim=MAP_KM_WIDE*1000/MAP_UNIT_M;
+    for(const e of fresh(els)){
       const t=e.tags||{};
-      if(t.aeroway==='runway'){add(6,[e]);continue}
+      if(t.aeroway==='runway'){add(6,[e],0,true);continue}
       const pos=e.type==='node'?e:(e.bounds?{lat:(e.bounds.minlat+e.bounds.maxlat)/2,lon:(e.bounds.minlon+e.bounds.maxlon)/2}:null);
       if(!pos)continue;
       const xy=P(pos).map(Math.round);
-      if(Math.abs(xy[0])>20000||Math.abs(xy[1])>20000)continue;
+      if(Math.abs(xy[0])>lim||Math.abs(xy[1])>lim)continue;
       if(t.aeroway==='aerodrome'){
         const code=ascii(t.icao||t.faa||t.ref||t.local_ref).toUpperCase();
-        if(/^[A-Z0-9]{2,6}$/.test(code))fields.push({layer:8,rank:0,x:xy[0],y:xy[1],text:code});
+        // rank 1 = airport with an IATA code (scheduled flights): still named at 50 km.
+        const rank=/^[A-Z]{3}$/.test(ascii(t.iata).toUpperCase())?1:0;
+        if(/^[A-Z0-9]{2,6}$/.test(code))fields.push({layer:8,rank,x:xy[0],y:xy[1],text:code});
       }else if(t.place){
         const text=ascii(t['name:en']||t.name);
         if(text)towns.push({layer:7,rank:t.place==='city'?3:t.place==='town'?2:1,x:xy[0],y:xy[1],text,
           pop:parseInt(t.population)||0});
       }
     }
+    fields.sort((a,b)=>b.rank-a.rank);
     towns.sort((a,b)=>b.rank-a.rank||b.pop-a.pop);
-    labels.push(...fields.slice(0,80),...towns.slice(0,400));
+    labels.push(...fields.slice(0,120),...towns.slice(0,700));
   });
   if(!lines.length&&!labels.length)throw new Error('no map data received (is this browser online?)');
   say('Preparing map\u2026');
   // Coarsen the outlines until the file fits the radar's storage.
-  for(let tol=20;;tol*=2){
+  for(let tol=40/MAP_UNIT_M;;tol*=2){            // from 40 m
     const blob=mapEncode(lines,labels,tol,lat,lon);
     if(blob.length<=maxBytes)return{blob,skipped};
-    if(tol>320)throw new Error('this area has too much detail to fit');
+    if(tol*MAP_UNIT_M>640)throw new Error('this area has too much detail to fit');
   }
 }
 /*MAPGEN-END*/

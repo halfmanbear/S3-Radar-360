@@ -148,6 +148,7 @@ void handleState() {
     map["lon"] = serialized(String(info.lon, 4));
     map["bytes"] = info.bytes;
     map["offset_km"] = serialized(String(ui::map::centerOffsetKm(), 1));
+    map["reach_km"] = static_cast<int>(lroundf(info.reach_km));
   }
   doc["outer_km"] = serialized(String(ui::radar::rangeCurrent().outer_km, 3));
   doc["ring_px"] = ui::radar::kGridOuterRadius;

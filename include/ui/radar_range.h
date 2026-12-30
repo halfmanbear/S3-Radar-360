@@ -16,8 +16,9 @@ namespace ui::radar {
  *  10 km  — default; neighborhood spotting
  *  15 km  — wider local area
  *  25 km  — metro / regional picture
- *  50, 100, 200 km — regional to national; the downloaded map
- *                    (about 40 km across) is hidden at these
+ *  50 km  — regional; drawn from a wide downloaded map (major
+ *           features only) when it reaches, else from the world map
+ *  100, 200 km — national; built-in world map (rivers at 100 km only)
  *
  * Outer radius (for aircraft math) is ring-3 distance ÷ 0.75.
  */
@@ -39,8 +40,16 @@ constexpr RangePreset kRangePresets[] = {
     {200.0f, 200.0f * kRing3ToOuterKm},
 };
 
-/** Beyond this outer radius the stored map no longer fills the screen. */
+/** Up to this outer radius the stored map is drawn with all its detail. */
 constexpr float kMapMaxOuterKm = 40.0f;
+/**
+ * Up to this outer radius a wide stored map (one that reaches past the screen
+ * edge) is still drawn, with its minor features left out; beyond it, or for a
+ * map that does not reach, the built-in world map is used.
+ */
+constexpr float kMapWideMaxOuterKm = 70.0f;
+/** Up to this outer radius the world map also draws rivers and minor lakes. */
+constexpr float kWorldDetailMaxOuterKm = 140.0f;
 /** Beyond this outer radius runways are too small to draw. */
 constexpr float kRunwaysMaxOuterKm = 70.0f;
 
