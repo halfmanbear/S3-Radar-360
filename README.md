@@ -97,7 +97,7 @@ S3-Radar-360 goes into the second firmware slot that GeekMagic's layout already 
 1. Download [`s3-radar-360-rd03-install.bin`](#firmware-downloads).
 2. Open the radar's GeekMagic web page (its address appears after a double press, or try `http://radar.local`).
 3. Under **Firmware update**, choose the file and click **Start update**. Wait for **Update complete. Restarting**. Keep the power connected.
-4. The radar restarts into S3-Radar-360 on trial. On GeekMagic V0.4.63 it joins the same Wi-Fi network and uses the same location as GeekMagic, so aircraft and weather appear straight away. With another stock version, or if that network fails, it shows **Join Wi-Fi**: see [First-time setup](#first-time-setup). Street maps for short ranges come from the web page's **Map** section.
+4. The radar restarts into S3-Radar-360 on trial. On GeekMagic V0.4.63 it joins the same Wi-Fi network and uses the same location as GeekMagic, saved as the place "GeekMagic", so aircraft and weather appear straight away. With another stock version, or if that network fails, it shows **Join Wi-Fi**: see [First-time setup](#first-time-setup). Street maps for short ranges come from the web page's **Map** section.
 5. On S3-Radar-360's web page, click **Keep this firmware** within 30 minutes.
 
 ### The trial
@@ -277,8 +277,8 @@ Coverage varies by country. All lookups run offline and the tables ship with fir
 
 Under **Screen**:
 
-- **Show latest weather** draws the latest rain frame beneath the map and aircraft. Off by default.
-- **Radar sweep** adds a green sweep beneath the aircraft. Off by default.
+- **Show latest weather** draws the latest rain frame beneath the map and aircraft. On by default.
+- **Radar sweep** adds a green sweep beneath the aircraft. On by default.
 - **Clock** is on by default and shows `--:--` until the time is known.
 - **Timezone** is UTC by default, or UK with automatic GMT/BST.
 

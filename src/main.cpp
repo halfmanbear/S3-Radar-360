@@ -195,14 +195,21 @@ bool g_trial_hold_shown = false;
  * original GeekMagic firmware was set to.
  */
 void importStockLocation() {
-  if (services::location::lat() != config::kDefaultRadarLat ||
-      services::location::lon() != config::kDefaultRadarLon) {
+  // The setup portal saves the placeholder from its text form, so compare
+  // to within about 10 m rather than exactly.
+  if (fabs(services::location::lat() - config::kDefaultRadarLat) > 1e-4 ||
+      fabs(services::location::lon() - config::kDefaultRadarLon) > 1e-4) {
     return;
   }
   services::install::StockSettings stock;
+  if (!services::install::stockAvailable()) return;
   if (services::install::stockSettings(stock) && stock.has_location) {
     Serial.println("Using the location saved by the original firmware");
     services::location::save(stock.lat, stock.lon);
+    // Also as a preset, so it can be picked again after trying other places.
+    services::location::addPlace("GeekMagic", stock.lat, stock.lon);
+  } else {
+    Serial.println("Location: the original firmware's settings could not be read");
   }
   memset(&stock, 0, sizeof(stock));
 }
