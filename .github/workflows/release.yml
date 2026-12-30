@@ -42,8 +42,8 @@ jobs:
             echo "PLANE_RADAR_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           fi
 
-      - name: Build and merge
-        run: pio run -t merge -e rd03
+      - name: Build
+        run: pio run -e rd03
 
       - name: Package release files
         if: github.ref_type == 'tag'
@@ -51,10 +51,11 @@ jobs:
           VERSION="$GITHUB_REF_NAME"
           mkdir -p dist
           python scripts/release_metadata.py > notes.md
-          # full = everything, for serial flashing at 0x0 (erases Wi-Fi and settings)
-          cp .pio/build/rd03/firmware-merged.bin "dist/s3-radar-360-${VERSION}-rd03-full.bin"
-          # The radar's update check looks for this name in the latest release.
-          python scripts/package_update.py rd03 "$VERSION" .pio/build/rd03/firmware.bin dist/plane-radar-rd03.pru
+          # First installation, through GeekMagic's own web updater.
+          cp .pio/build/rd03/s3-radar-360-rd03-install.bin dist/
+          python scripts/app_image.py info dist/s3-radar-360-rd03-install.bin
+          # Later updates. The radar's update check looks for this name in the latest release.
+          python scripts/package_update.py rd03 "$VERSION" dist/s3-radar-360-rd03-install.bin dist/s3-radar-360-rd03.pru
           (cd dist && sha256sum *.bin *.pru > "s3-radar-360-${VERSION}.sha256")
 
       # A draft: radars do not see it. Publish it by hand once the build passes
