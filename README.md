@@ -109,6 +109,8 @@ Until you click **Keep this firmware**, the installation is a trial. The radar s
 - you hold the button for 8 seconds (the screen counts down from 3 seconds);
 - you click **Return to original firmware** in the banner.
 
+![Radar with the TRIAL badge, the 8-second hold countdown, and the tap to return to the original firmware](docs/images/install.png)
+
 The bootloader's own rollback does this, so it also works if S3-Radar-360 fails to start at all. Updates and the web page's restart button are off during the trial.
 
 ### Going back to GeekMagic
@@ -374,7 +376,14 @@ For more detail, read the serial log: see [docs/recovery.md](docs/recovery.md#se
 
 ### Status of the RD03 build
 
-**Native installation (v0.16.0 development build), 30 December 2026.** An RD03 was restored from its factory flash dump to stock radar21en V0.4.63, and the restored flash was verified. GeekMagic's `/api/ota` accepted the install image. The stock bootloader (ESP-IDF 5.5) started S3-Radar-360 from `ota_0` as a pending image. A reset without keeping the firmware brought back V0.4.63, with its settings and Wi-Fi intact. Keeping the firmware, `.pru` updates and map persistence on the stock storage are still being tested.
+**Native installation (v0.16.0 development build), 30 December 2026.** An RD03 was restored from its factory flash dump to stock radar21en V0.4.63, and the restored flash was verified. GeekMagic's `/api/ota` accepted the install image. The stock bootloader (ESP-IDF 5.5) started S3-Radar-360 from `ota_0` as a pending image. These worked on the RD03:
+- A reset without keeping the firmware brought back V0.4.63, with its settings and Wi-Fi intact.
+- So did the web page's return button, the 8-second hold, and, after keeping, **Return to original firmware** with a button tap.
+- **Keep this firmware** survived restarts.
+- A compressed map uploaded to GeekMagic's LittleFS volume survived a return to GeekMagic and a reinstall.
+- A new installation joined GeekMagic's Wi-Fi network and took its location.
+
+`.pru` updates over the original firmware and the 30-minute timeout are still to be tested.
 
 Earlier results, from the v0.15 serial layout:
 

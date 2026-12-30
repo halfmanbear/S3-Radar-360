@@ -17,7 +17,7 @@ HOST = ROOT / "tools/host_preview"
 HEATHROW = HOST/"fixtures/heathrow.c3mp"
 GROUPS = dict(radar=["display-hero", "display-10km"], setup=["status-screens"],
               maps=["display-map", "wide"], themes=["themes"], weather=["display-weather"],
-              ota=["update"], web=["web-desktop", "web-phone"])
+              ota=["update"], install=["install"], web=["web-desktop", "web-phone"])
 VERSION, LINES, RECORD = metadata()
 MAJOR, MINOR, PATCH = map(int, VERSION.split("."))
 NEXT = f"{MAJOR}.{MINOR}.{PATCH+1}"
@@ -62,7 +62,10 @@ def web(frame):
                  police_symbols=True, medical_symbols=True,
                  police_ids="", medical_ids="", backup_ssid="", alt_unit=0, speed_unit=0,
                  ranges=[f"{x} km" for x in (5,10,15,25,50,100,200)], range=0,
-                 map=dict(count=0,free=10420224,capacity=10420224), theme=0,
+                 map=dict(ready=True,count=1,maps=239772,used=1888256,free=4206592,
+                          capacity=6160384,room=4206592,raw_limit=2097152), theme=0,
+                 install=dict(layout_ok=True,problem="",trial=False,trial_left_s=0,
+                              stock=True,stock_version="0.4.63"),
                  themes=[dict(id=i,name=n,colors=["#071226"]*14,alt=True) for i,n in
                          enumerate(["Night navy","Classic green","Amber","Night red","Daylight"])]
                          + [dict(id=255,name="Custom",colors=["#071226"]*14,alt=True)],
@@ -181,6 +184,9 @@ def generate(tmp, groups):
         opts = dict(C3_CURRENT=VERSION,C3_NEXT_VERSION=NEXT,C3_UPDATE="1",
                     C3_NOTES=RECORD.replace(VERSION,NEXT,1))
         yield "update", grid([panel(1,name=n,**opts) for n in ("radar","confirm")],2)
+    if "install" in groups:
+        yield "install", grid([panel(1, C3_NOTICE="TRIAL 29m"),
+                               *(panel(name="status_"+s) for s in ("revert_hold","stock_confirm"))],3)
     if "web" in groups:
         yield from zip(GROUPS["web"], web((render(**hero)/"radar.bmp").read_bytes()),strict=True)
 

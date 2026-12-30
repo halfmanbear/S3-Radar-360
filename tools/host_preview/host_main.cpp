@@ -240,6 +240,12 @@ int main(int argc, char** argv) {
   savePanel(out_dir + "/status_connected.bmp");
   statusScreenConnectFailed();
   savePanel(out_dir + "/status_failed.bmp");
+  statusScreenRevertHold(5);
+  savePanel(out_dir + "/status_revert_hold.bmp");
+  statusScreenStockConfirm("0.4.63", 30);
+  savePanel(out_dir + "/status_stock_confirm.bmp");
+  statusScreenReturningToStock();
+  savePanel(out_dir + "/status_returning.bmp");
 
   services::location::save(std::atof(argv[3]), std::atof(argv[4]));
   ui::radar::rangeInit();
@@ -282,6 +288,8 @@ int main(int argc, char** argv) {
   }
   services::adsb::init();
   ui::radarDisplayInit();
+  // C3_NOTICE=<text> shows a badge, as the firmware does for a trial ("TRIAL 29m").
+  if (const char* notice = std::getenv("C3_NOTICE")) ui::radarDisplaySetNotice(notice);
 
   // Successive snapshots (5 s apart) so trails build up like on the device.
   const bool replay = std::getenv("C3_REPLAY") != nullptr;
