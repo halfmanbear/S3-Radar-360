@@ -35,7 +35,7 @@ def inputs():
                  "adsb_store.cpp", "route.cpp", "forecast.cpp"))
     for folder in ("src/ui", "src/data", "include", "tools/host_preview", "data"):
         files.extend(str(p.relative_to(ROOT)) for p in (ROOT/folder).rglob("*")
-                     if p.suffix in (".cpp", ".h", ".hpp", ".vlw"))
+                     if p.suffix in (".cpp", ".h", ".hpp", ".vlw", ".rgba"))
     return digest("".join(f + digest((ROOT/f).read_bytes()) for f in sorted(files)).encode())
 
 
@@ -96,7 +96,10 @@ def web(frame):
 def generate(tmp, groups):
     from PIL import Image
     env = {k:v for k,v in os.environ.items() if not k.startswith("C3_")}
-    env.update(TZ="UTC", C3_FIXED_TIME="1784550600", RD03_FAST_DISPLAY="1")
+    # Real-shaped rain from the synthetic RainViewer tiles around Heathrow
+    # (make_weather_tiles.py), drawn through the firmware's own resampling.
+    env.update(TZ="UTC", C3_FIXED_TIME="1784550600", RD03_FAST_DISPLAY="1",
+               C3_WEATHER_TILES=str(HOST/"weather_tiles"))
     subprocess.run([HOST/"build.sh"], cwd=ROOT, env=env, check=True)
     fixtures(tmp)
     cache = {}
