@@ -8,6 +8,7 @@ release/
 # PC preview build output
 tools/host_preview/.obj/
 tools/host_preview/host_preview
+tools/host_preview/weather_tiles/
 
 # macOS and editor caches
 .DS_Store

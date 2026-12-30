@@ -441,6 +441,8 @@ VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["versio
 python3 scripts/package_update.py rd03 "$VERSION" .pio/build/rd03/firmware.bin .pio/build/rd03/plane-radar-rd03.pru
 ```
 
+To install that package from the command line, run `python3 scripts/ota_upload.py <radar address> .pio/build/rd03/plane-radar-rd03.pru` and tap the radar button within 30 seconds. The script waits for the restart and prints the running version.
+
 The RD03 retains the last frame in PSRAM and sends changed regions to the display. **Device health** reports the active mode and redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
 
 GitHub Actions requires the release tag to match `v` plus the metadata version. It creates a draft with the highlights, serial image, `plane-radar-rd03.pru` and SHA-256 checksums. Radars see it only once the draft is published.
@@ -531,7 +533,7 @@ The arguments are: font folder, output folder, latitude, longitude, range index 
 | `C3_ADD_MS` | Extra milliseconds on the clock, for example to catch a flash phase |
 | `C3_SWEEP`, `C3_WEATHER` | Set to draw the radar sweep, or the rain overlay and weather page (`weather.bmp`) |
 | `C3_HIDE_CLOCK` | Set to hide the clock |
-| `C3_WEATHER_TILES` | Folder of RainViewer tiles saved as raw 256×256 RGBA files named `<zoom>_<x>_<y>.rgba`; without it the rain is a synthetic shower. The preview prints `need tile z/x/y` for any that are missing. |
+| `C3_WEATHER_TILES` | Folder of RainViewer tiles saved as raw 256×256 RGBA files named `<zoom>_<x>_<y>.rgba`; without it the rain is a synthetic shower. The preview prints `need tile z/x/y` for any that are missing. `python3 tools/host_preview/make_weather_tiles.py` writes a synthetic set around Heathrow (51.47, -0.45) covering every range, with showers, isolated cells, a heavy band with hail across a tile edge, and snow, into `tools/host_preview/weather_tiles/`. |
 | `C3_WEATHER_TIME` | Unix time of that rain frame, for the `Rain HH:MM` label |
 | `C3_FORECAST` | A saved Open-Meteo `/v1/forecast` answer, for the weather cards |
 | `C3_UNITS`, `C3_FILTER` | Units as `<altitude>,<speed>` (as `alt_unit`, `speed_unit`); filters as `<min ft>,<max ft>,<most aircraft>,<ground 0/1>` |
