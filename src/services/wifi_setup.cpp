@@ -22,6 +22,7 @@
 #include "services/radar_extras.h"
 #include "services/web_ui.h"
 #include "services/firmware_update.h"
+#include "services/install.h"
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
@@ -592,9 +593,23 @@ bool bootButtonHeld(uint32_t& held) {
 
 void bootButtonPollLongPress() {
   portENTER_CRITICAL(&s_boot_mux);
-  const bool reset = s_reset_pending ||
-      (s_boot_is_down && uint32_t(millis() - s_boot_down_ms) >= config::kBootResetHoldMs);
+  const uint32_t held = s_boot_is_down ? uint32_t(millis() - s_boot_down_ms) : 0;
+  const bool reset = s_reset_pending || held >= config::kBootResetHoldMs;
   portEXIT_CRITICAL(&s_boot_mux);
+  // During a trial installation a shorter hold returns to the original
+  // firmware, before the Wi-Fi reset could start.
+  if (services::install::trial()) {
+    s_reset_pending = false;
+    // Polled from the main loop and from the setup portal's loops alike.
+    services::install::loop();
+    if (held >= services::install::kRevertHoldMs) {
+      ui::radarDisplayHidden();
+      statusScreenReturningToStock();
+      delay(800);
+      services::install::returnToStock("button held");
+    }
+    return;
+  }
   if (reset) {
     Serial.println("BOOT held — resetting WiFi");
     wifiResetCredentialsAndReboot();
@@ -640,6 +655,22 @@ void wifiLoop() {
   }
 }
 
+/** A new installation joins the network the original GeekMagic firmware used. */
+static void importStockWifi() {
+  services::install::StockSettings stock;
+  if (!services::install::stockSettings(stock) || stock.ssid[0] == '\0') return;
+  wifi_config_t conf = {};
+  memcpy(conf.sta.ssid, stock.ssid, strnlen(stock.ssid, sizeof(conf.sta.ssid)));
+  memcpy(conf.sta.password, stock.password,
+         strnlen(stock.password, sizeof(conf.sta.password)));
+  memset(&stock, 0, sizeof(stock));
+  // Saved to flash like a network entered in the portal.
+  if (esp_wifi_set_config(WIFI_IF_STA, &conf) == ESP_OK) {
+    Serial.println("Using the Wi-Fi network saved by the original firmware");
+  }
+  memset(&conf, 0, sizeof(conf));
+}
+
 bool wifiSetupConnect() {
   initBootButton();
   ensureWifiManager();
@@ -676,6 +707,7 @@ bool wifiSetupConnect() {
     return true;
   }
 
+  if (!storedWifiCredentials()) importStockWifi();
   if (storedWifiCredentials() && connectSavedNetwork(true)) {
     WiFi.setAutoReconnect(true);
     Serial.printf("Connected: %s  IP %s\n", WiFi.SSID().c_str(),

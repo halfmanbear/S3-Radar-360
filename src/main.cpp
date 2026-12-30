@@ -13,6 +13,7 @@
 #include "services/boot_guard.h"
 #include "services/device_settings.h"
 #include "services/firmware_update.h"
+#include "services/install.h"
 #include "services/map_store.h"
 #include "services/radar_location.h"
 #include "services/radar_extras.h"
@@ -180,6 +181,75 @@ void stepRangeForHold(uint32_t held) {
   redrawAfterAction(recognized);
 }
 
+/** Hold past this during a trial and the screen counts down to the return to GeekMagic. */
+constexpr uint32_t kTrialHoldScreenMs = 3000;
+
+/**
+ * Trial installation: show how long the button must still be held. True
+ * while that screen is up. bootButtonPollLongPress() does the return itself.
+ */
+bool g_trial_hold_shown = false;
+
+/**
+ * While the location is still the built-in placeholder, start at the one the
+ * original GeekMagic firmware was set to.
+ */
+void importStockLocation() {
+  if (services::location::lat() != config::kDefaultRadarLat ||
+      services::location::lon() != config::kDefaultRadarLon) {
+    return;
+  }
+  services::install::StockSettings stock;
+  if (services::install::stockSettings(stock) && stock.has_location) {
+    Serial.println("Using the location saved by the original firmware");
+    services::location::save(stock.lat, stock.lon);
+  }
+  memset(&stock, 0, sizeof(stock));
+}
+
+bool showTrialHold(uint32_t held) {
+  static unsigned shown = 0;
+  g_trial_hold_shown = held >= kTrialHoldScreenMs;
+  if (held < kTrialHoldScreenMs) {
+    if (shown) {
+      shown = 0;
+      g_hold_steps = 0;
+      bootButtonClearTaps();  // the release of this hold is not a tap
+      g_radar_visible = false;  // redraw the radar
+    }
+    return false;
+  }
+  const unsigned left =
+      (services::install::kRevertHoldMs - std::min(held, services::install::kRevertHoldMs) + 999) /
+      1000;
+  if (left != shown) {
+    ui::radarDisplayHidden();
+    statusScreenRevertHold(left);
+    shown = left;
+  }
+  return true;
+}
+
+/** Badge on the radar while the installation is on trial. */
+void updateTrialNotice() {
+  static char notice[16];
+  static uint32_t shown = UINT32_MAX;
+  if (!services::install::trial()) {
+    if (shown != UINT32_MAX) {
+      shown = UINT32_MAX;
+      ui::radarDisplaySetNotice(services::boot::safeMode() ? "SAFE MODE" : nullptr);
+    }
+    return;
+  }
+  const uint32_t left = services::install::trialSecondsLeft();
+  const uint32_t step = left >= 60 ? (left + 59) / 60 * 60 : left;
+  if (step == shown) return;
+  shown = step;
+  if (left >= 60) snprintf(notice, sizeof(notice), "TRIAL %um", unsigned((left + 59) / 60));
+  else snprintf(notice, sizeof(notice), "TRIAL %us", unsigned(left));
+  ui::radarDisplaySetNotice(notice);
+}
+
 void handleBootButton() {
   bootButtonPollLongPress();
   uint32_t released = 0;
@@ -189,6 +259,7 @@ void handleBootButton() {
   // No range steps while an update waits for its tap or is being installed.
   const bool updating =
       services::web::updateAwaitingTap() || services::web::updateInProgress();
+  if (services::install::trial() && showTrialHold(bootButtonHeld(held) ? held : 0)) return;
   if (bootButtonHeld(held) && !g_info_screen_until_ms && !updating &&
       held < config::kBootResetHoldMs) {
     stepRangeForHold(held);
@@ -238,7 +309,9 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.println();
-  Serial.println("Plane Radar");
+  Serial.println("S3-Radar-360");
+  // First: may return to the original firmware after an unconfirmed trial restart.
+  services::install::begin();
   if (psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, free);
 
   services::trace::begin();
@@ -255,6 +328,7 @@ void setup() {
   services::update::setDisplayReady(ui::radarDisplayInit());
   // The saved location first: the map store picks the map nearest to it.
   services::location::init();
+  importStockLocation();
   services::mapstore::init();
   if (services::boot::safeMode()) {
     ui::radarDisplaySetNotice("SAFE MODE");
@@ -288,8 +362,20 @@ void setup() {
 void loop() {
   using namespace services::trace;
   services::boot::loop();
+  updateTrialNotice();
+  if (services::web::consumeStockReturnRequest()) {
+    delay(400);  // let the browser receive the reply
+    ui::radarDisplayHidden();
+    statusScreenReturningToStock();
+    services::install::returnToStock("requested on the web page");
+    g_radar_visible = false;  // still here: the original firmware was not intact
+  }
   mark(kLoop, kLoopButton);
   handleBootButton();
+  if (g_trial_hold_shown) {  // keep the countdown on screen until the button is let go
+    delay(10);
+    return;
+  }
   autoSwitchPages();
   mark(kLoop, kLoopWifi);
   wifiLoop();
@@ -308,7 +394,11 @@ void loop() {
     if (!showing_update_prompt || prompt_started != armed) {
       prompt_started = armed;
       ui::radarDisplayHidden();
-      statusScreenUpdateConfirm(services::web::selection(), seconds);
+      if (services::web::awaitingStockTap()) {
+        statusScreenStockConfirm(services::install::stockVersion(), seconds);
+      } else {
+        statusScreenUpdateConfirm(services::web::selection(), seconds);
+      }
       showing_update_prompt = seconds;
       g_radar_visible = false;
       g_info_screen_until_ms = 0;

@@ -12,14 +12,15 @@ The [preview tools](#readme-images) render the firmware and web page using fixed
 
 ## Firmware downloads
 
-[**v0.15.22**](https://github.com/halfmanbear/S3-Radar-360/releases/tag/v0.15.22) is the stable release for the **GeekMagic Radar 360 (RD03)**. Both files are ready to use without compiling. See the [hardware test results](#status-of-the-rd03-build).
+The release files for the **GeekMagic Radar 360 (RD03)** are ready to use without compiling. From v0.16.0, S3-Radar-360 installs through GeekMagic's own web updater: no opening the case, no serial adapter. See the [hardware test results](#status-of-the-rd03-build).
 
 | What's on the radar now? | Download | How to install |
 |---|---|---|
-| S3-Radar-360 with web updates | [OTA package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/plane-radar-rd03.pru) | [Upload in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are preserved. |
-| Original GeekMagic firmware | [Full serial image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/s3-radar-360-v0.15.22-rd03-full.bin) | [Back up the board and install via P1](#install-the-firmware). This replaces the stock flash layout and clears settings. |
+| Original GeekMagic firmware | [Install image (.bin)](https://github.com/halfmanbear/S3-Radar-360/releases/latest/download/s3-radar-360-rd03-install.bin) | [Upload it in GeekMagic's web page](#install-the-firmware). It starts as a trial, and the original firmware stays in place until you replace it. |
+| S3-Radar-360 v0.16.0 or later | [Update package (.pru)](https://github.com/halfmanbear/S3-Radar-360/releases/latest/download/s3-radar-360-rd03.pru) | [Upload it in the web interface](#updating-the-firmware) and tap the radar button. Settings and maps are kept. |
+| S3-Radar-360 v0.15.x or earlier | — | These versions used their own flash layout. Restore your stock backup over serial first, then install as above: see [docs/recovery.md](docs/recovery.md#moving-from-v015-or-earlier). |
 
-Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/releases/download/v0.15.22/s3-radar-360-v0.15.22.sha256) and compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`. Replace `FILE` with the downloaded filename.
+Each release also lists SHA-256 checksums. Compare the entry for your file before installation. On macOS use `shasum -a 256 FILE`, on Linux use `sha256sum FILE`, or in Windows PowerShell use `Get-FileHash FILE -Algorithm SHA256`.
 
 > The older binaries under `firmware/` target other boards. Do not flash them to the Radar 360.
 
@@ -27,7 +28,7 @@ Download the [SHA-256 checksums](https://github.com/halfmanbear/S3-Radar-360/rel
 
 S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStacker/C3-Radar), itself a port of [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar). C3-Radar runs on a hand-wired ESP32-C3 or S3 SuperMini; this fork runs on the RD03 only, and adds:
 
-- RD03 board support: its 16 MB flash layout, 8 MB PSRAM and function button.
+- RD03 board support: GeekMagic's own flash layout, 8 MB PSRAM and the function button. It installs from GeekMagic's web page and keeps the original firmware as a fallback.
 - Rain from RainViewer: the latest frame under the traffic, and a double-tap weather playback page with current conditions, a 3-day forecast and a rain scale.
 - Military, police and air ambulance symbols, and adaptive labels for busy skies.
 - An optional radar sweep and a clock.
@@ -39,7 +40,7 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 
 - [Firmware downloads](#firmware-downloads) · [Hardware test results](#status-of-the-rd03-build)
 - [Features](#features)
-- [What you need](#what-you-need) · [Install the firmware](#install-the-firmware) ([P1 header](#the-p1-header)) · [First-time setup](#first-time-setup)
+- [What you need](#what-you-need) · [Install the firmware](#install-the-firmware) ([trial](#the-trial), [going back to GeekMagic](#going-back-to-geekmagic)) · [First-time setup](#first-time-setup)
 - [Reading the display](#reading-the-display) · [The button](#the-button)
 - [The web page](#the-web-page): [locations](#locations), [map](#the-map), [aircraft options](#aircraft-options), [weather, sweep and clock](#weather-sweep-and-clock), [themes](#colour-themes), [updates](#updating-the-firmware), [health](#device-health), [network](#network-settings)
 - [Troubleshooting](#troubleshooting)
@@ -79,91 +80,42 @@ S3-Radar-360 is a fork of [ShadowStacker/C3-Radar](https://github.com/ShadowStac
 
 ## What you need
 
-Already running S3-Radar-360? Use a browser on the same network and follow [Updating the firmware](#updating-the-firmware). The serial tools below are for first installation or recovery.
+Already running S3-Radar-360 v0.16.0 or later? Use a browser on the same network and follow [Updating the firmware](#updating-the-firmware).
 
 | Part | Notes |
 |---|---|
-| GeekMagic Radar 360 (RD03) | ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM), a 2.1" round GC9B72 360×360 screen and one function button. Tested with the stock **radar21en V0.4.41** firmware as the starting point. |
+| GeekMagic Radar 360 (RD03) | ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM), a 2.1" round GC9B72 360×360 screen and one function button. Installation is tested from the stock **radar21en V0.4.63** firmware; other stock versions are untested. |
 | USB-C cable | Power |
-| 3.3 V USB-to-UART adapter and 4–5 jumper wires | Only for the first install, through the 6-pin **P1** header on the board. Later updates go through the web page. |
-| A computer with Python 3 and [esptool](https://docs.espressif.com/projects/esptool/) | Use esptool 4.x for the serial commands below. PlatformIO is only needed to [build from source](#build-from-source). |
+| A computer or phone on the same Wi-Fi network as the radar | To open GeekMagic's web page and upload the install image |
+
+Serial programming through the P1 header is only for recovery and development: see [docs/recovery.md](docs/recovery.md).
 
 ## Install the firmware
 
-For a first installation from stock, download the [full RD03 image and checksums](#firmware-downloads). The GeekMagic web updater accepts only GeekMagic images. The serial installation creates two firmware slots and map storage.
+S3-Radar-360 goes into the second firmware slot that GeekMagic's layout already has. The bootloader, the partition table, GeekMagic's settings and its map files stay as they are, and so does the original firmware in the other slot.
 
-Install esptool in a Python virtual environment and run the remaining commands in the same terminal from the folder containing the image. On Windows, use `py` if `python3` is unavailable.
+1. Download [`s3-radar-360-rd03-install.bin`](#firmware-downloads).
+2. Open the radar's GeekMagic web page (its address appears after a double press, or try `http://radar.local`).
+3. Under **Firmware update**, choose the file and click **Start update**. Wait for **Update complete. Restarting**. Keep the power connected.
+4. The radar restarts into S3-Radar-360 on trial. On GeekMagic V0.4.63 it joins the same Wi-Fi network and uses the same location as GeekMagic, so aircraft and weather appear straight away. With another stock version, or if that network fails, it shows **Join Wi-Fi**: see [First-time setup](#first-time-setup). Street maps for short ranges come from the web page's **Map** section.
+5. On S3-Radar-360's web page, click **Keep this firmware** within 30 minutes.
 
-```bash
-python3 -m pip install "esptool>=4.5,<5"
-```
+### The trial
 
-### The P1 header
+Until you click **Keep this firmware**, the installation is a trial. The radar shows a **TRIAL** badge with the minutes left, and the web page shows a banner. The radar goes back to the original GeekMagic firmware, with its settings, if any of these happens first:
 
-Open the case to reach the 6-pin **P1** header. Identify pin 1 by GND and check the board markings before wiring.
+- it restarts for any reason, including a power cut;
+- 30 minutes pass;
+- you hold the button for 8 seconds (the screen counts down from 3 seconds);
+- you click **Return to original firmware** in the banner.
 
-| 1 | 2 | 3 | 4 | 5 | 6 |
-|---|---|---|---|---|---|
-| **GND** | **TX** (GPIO 43) | **RX** (GPIO 44) | **3.3V** | **IO0** (BOOT) | **EN** (reset) |
+The bootloader's own rollback does this, so it also works if S3-Radar-360 fails to start at all. Updates and the web page's restart button are off during the trial.
 
-| Adapter | P1 |
-|---|---|
-| GND | GND (pin 1) |
-| RXD | TX (pin 2) |
-| TXD | RX (pin 3) |
-| *(jumper or loose wire to GND)* | IO0 (pin 5), only to enter download mode |
-| *(loose wire, touched to GND)* | EN (pin 6), to reset |
+### Going back to GeekMagic
 
-- Power the board from **USB-C only**. Leave P1's 3.3V pin unconnected; never power it from the adapter as well.
-- The adapter must use **3.3 V** logic. A 5 V adapter can damage the ESP32-S3.
-- **Never** run `espefuse burn_*` commands. Burning eFuses is irreversible.
+After you keep S3-Radar-360, the original firmware stays in the other slot until an update replaces it. To start it again, open **Firmware update** on the web page, click **Return to original firmware** and tap the radar button. GeekMagic starts with its own settings. To come back, install S3-Radar-360 again from GeekMagic's web page.
 
-### Download mode
-
-1. Connect IO0 to GND.
-2. Power the board on, or briefly touch EN to GND.
-3. Release IO0 (esptool connects while the chip is in the ROM loader).
-
-### 1. Back up the stock firmware
-
-Enter download mode, read the whole 16 MiB flash and verify the copy against the device. Re-enter download mode before each command if the board restarts. Keep it: it is the only way back to the stock firmware.
-
-```bash
-esptool.py --chip esp32s3 --port PORT --baud 921600 read_flash 0 0x1000000 radar_full_16MB.bin
-esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16MB.bin
-```
-
-`PORT` is the adapter's serial port, such as `/dev/cu.usbserial-0001` on a Mac or `COM5` on Windows. The backup contains your Wi-Fi password and the stock firmware's API keys, so keep it private and never upload it.
-
-### 2. Flash the full image
-
-**Only proceed after verifying your backup and the downloaded image checksum.** The erase command clears the entire flash. Enter download mode again before writing if the board restarts.
-
-```bash
-esptool.py --chip esp32s3 --port PORT --baud 921600 erase_flash
-esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 s3-radar-360-v0.15.22-rd03-full.bin
-```
-
-If you built the firmware yourself, substitute `.pio/build/rd03/firmware-merged.bin` for the downloaded filename.
-
-### 3. Start it
-
-Disconnect IO0 from GND and touch EN to GND, or unplug and replug USB-C. The screen shows **Join Wi-Fi**: carry on with [First-time setup](#first-time-setup).
-
-After that, updates go through the web page: see [Updating the firmware](#updating-the-firmware).
-
-### Going back to stock
-
-Enter download mode and restore the verified 16 MiB backup from this specific board. This replaces both app slots, settings and maps.
-
-```bash
-esptool.py --chip esp32s3 --port PORT --baud 921600 write_flash 0x0 radar_full_16MB.bin
-esptool.py --chip esp32s3 --port PORT --baud 921600 verify_flash 0 radar_full_16MB.bin
-```
-
-### Serial log
-
-With IO0 left unconnected, open the adapter's port at 115200 baud (for example `pio device monitor -b 115200 -p PORT`) to see the boot log, restart reasons and crash traces.
+The first update after installation is written over the original firmware. The web page warns you before it does that. After that update, the only way back to GeekMagic is a serial restore of your own backup: see [docs/recovery.md](docs/recovery.md).
 
 ## First-time setup
 
@@ -218,7 +170,8 @@ The RD03 has a single function button. It is separate from IO0, so pressing it n
 | Short press | Open the aircraft card on the nearest aircraft; each further press moves it to the next aircraft out. The card closes after 15 seconds without a press. On the weather page, it shows or hides the weather cards. The press takes effect 300 ms later, in case a second tap follows. Also confirms a pending firmware update, and returns to the radar from the **Open radar settings** screen. |
 | Double-tap within 300 ms | Switch between the aircraft radar and weather playback |
 | Hold 1.5 seconds | Next range (5 → 10 → 15 → 25 → 50 → 100 → 200 km), and close the card. Keep holding to step on once a second; let go at the range you want. |
-| Hold 20 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. |
+| Hold 8 seconds, during a [trial installation](#the-trial) | Go back to the original GeekMagic firmware. From 3 seconds the screen counts down. |
+| Hold 20 seconds | Erase Wi-Fi, location and all settings (including the theme), then restart in setup mode. Stored maps are kept. Not available during a trial. |
 
 The card shows the callsign and registration, the full type name, altitude with a climb or descent arrow, heading, ground speed, squawk, and the route when [adsbdb](https://www.adsbdb.com/) knows it, with each airport's code, city and country flag. Routes are looked up only for the aircraft on the card.
 
@@ -274,12 +227,12 @@ These views show the same [Heathrow map](tools/host_preview/fixtures/heathrow.c3
 
 Things to know:
 
-- Maps live in the device's flash memory and survive power cuts and firmware updates.
-- The radar keeps up to eight maps and automatically uses the one nearest its centre, within 30 km.
-- All maps share about 9.9 MB of flash. The Map section shows how much is free.
-- A new map is simplified to fit the space that is left. If a busy area comes out too coarse, remove a map you no longer need and download again.
-- Downloading a map for a spot replaces only the map for that same area. When there is room for both, the old map is kept until the new one has arrived safely, so a failed download loses nothing.
-- Deleting a map frees its space only once every map stored after it is also removed.
+- Maps are files in the `/s3-radar-360` folder of GeekMagic's LittleFS storage. They survive power cuts and firmware updates. Nothing outside that folder is changed, so GeekMagic's own maps stay intact.
+- The radar keeps up to eight maps and automatically uses the one nearest its centre, within 30 km. The map in use is loaded into PSRAM.
+- The storage is shared with GeekMagic's files: about 5.8 MB in total, with about 4 MB free on a fresh radar. The Map section shows how much your maps use and how much is free.
+- The browser compresses each map before sending it (lossless deflate). This saves about 40%: the Heathrow example shrinks from 398 KB to 234 KB. Browsers without `CompressionStream` send it uncompressed.
+- A new map is simplified to fit the space that is left, and the PSRAM the radar can spare (at most 2 MB once unpacked). If a busy area comes out too coarse, remove a map you no longer need and download again.
+- Downloading a map for a spot replaces only the map for that same area. The old map is removed only once the new one has arrived and checked out, so a failed download loses nothing.
 
 At **50, 100 and 200 km**, the built-in map uses simplified Natural Earth 1:50m coastlines, lakes and national borders. The renderer shades land and water in the current theme, draws boundaries over precipitation and limits labels to six spaced cities. Aircraft and their tags take priority. **Coastline and lakes** controls shading and water outlines. **Borders** and **Town names** work independently. Returning to 5–25 km restores your downloaded map.
 
@@ -361,15 +314,15 @@ Switch on **Daylight theme by day** to draw Daylight from sunrise to sunset at t
 
 ![Amber update badge and the physical confirmation countdown, with illustrative version numbers](docs/images/update.png)
 
-**If a GitHub download stalls at 0% on v0.15.20 or earlier**, download the [v0.15.22 OTA package](#firmware-downloads) and use **Upload update file** in the web UI. The radar uses the downloader in the installed firmware, so the fix applies to subsequent updates.
-
 From v0.15.18 onward, once Wi-Fi connects, the radar checks the latest stable GitHub release. It repeats daily and retries failures after one minute, doubling the delay up to one hour. An amber **UPD** badge and a web banner indicate a newer RD03 package. Background checks only read release metadata.
 
 1. Open **Firmware update**. Choose **Install update** for the advertised release or select the [downloaded RD03 package](#firmware-downloads) and choose **Upload update file**. **Check for updates** refreshes the listing manually.
 2. On older firmware such as v0.15.17, the screen asks for a tap. From v0.15.18 onward, review both versions and the highlights on the physical screen. Older packages may show **No release notes**. Tap the button within 30 seconds and leave the page open. Let the timer expire to cancel.
 3. Keep power connected through restart. The radar checks the selected GitHub asset or local file digest, board, version, size, app format and SHA-256 before selecting the new slot. The digest detects corruption but does not authenticate the author of a local file.
 
-The new app confirms boot once the display and LAN page or setup portal start. The rollback mechanism is intended to restore the previous app if verification fails. Keep a serial backup until you have tested recovery. Browser updates preserve Wi-Fi, locations, display settings and maps.
+The new app confirms its start once the display and LAN page or setup portal are up. If it restarts before then, the bootloader returns to the previous app. Browser updates preserve Wi-Fi, locations, display settings and maps.
+
+While the [original GeekMagic firmware](#going-back-to-geekmagic) is still installed, an update replaces it. The page asks you to confirm that before arming the update, and `scripts/ota_upload.py` needs `--replace-original`. Updates are off during a [trial](#the-trial).
 
 ### Device health
 
@@ -409,14 +362,21 @@ The new app confirms boot once the display and LAN page or setup portal start. T
 | Map download fails | The browser must be online. If only some layers fail, the page lists them; try again later. |
 | Stuck on the **Could not connect** screen | The radar keeps retrying your saved network in the background, so it recovers by itself once the router is back. If your Wi-Fi details changed, hold the button for 20 seconds and run setup again. |
 | Setup hotspot appears after a power cut | Your router was probably still starting. When a network is already saved, the hotspot closes after 3 minutes (unless you are using it) and the radar goes back to retrying your network. |
-| Firmware update is refused | Choose the `.pru` package built for `rd03`, and tap the button when prompted |
+| Firmware update is refused | Choose the `.pru` package built for `rd03`, and tap the button when prompted. During a trial, click **Keep this firmware** first. |
+| GeekMagic's updater refuses the install image | Use `s3-radar-360-rd03-install.bin`, not the `.pru` file. Stock versions other than V0.4.63 are untested. |
+| Back on GeekMagic's firmware after installing | The trial ended: the radar restarted, 30 minutes passed or the button was held. Install again and click **Keep this firmware**. |
+| `Updates and map storage are off` | The flash does not have GeekMagic's layout, for example after a v0.15.x serial install. See [docs/recovery.md](docs/recovery.md). |
 | Radar keeps restarting, or shows `SAFE MODE` | After three abnormal restarts in a row it starts in safe mode: stored maps are not loaded (after five, aircraft data is off too) so the web page stays reachable. The page says why it restarted. Remove the maps or install other firmware, then click **Restart normally**. |
-| Screen stays black, with no start-up text at power-up | The display is not responding. Check the firmware was built for `rd03`; reflash over the [P1 header](#the-p1-header) if needed. |
+| Screen stays black, with no start-up text at power-up | The display is not responding. During a trial, unplug and replug: the radar returns to GeekMagic. Otherwise see [docs/recovery.md](docs/recovery.md). |
 | Forgot the web port | Hold the button for 20 seconds to clear settings and Wi-Fi. Stored maps remain. |
 
-For more detail, read the [serial log](#serial-log).
+For more detail, read the serial log: see [docs/recovery.md](docs/recovery.md#serial-log).
 
 ### Status of the RD03 build
+
+**Native installation (v0.16.0 development build), 30 December 2026.** An RD03 was restored from its factory flash dump to stock radar21en V0.4.63, and the restored flash was verified. GeekMagic's `/api/ota` accepted the install image. The stock bootloader (ESP-IDF 5.5) started S3-Radar-360 from `ota_0` as a pending image. A reset without keeping the firmware brought back V0.4.63, with its settings and Wi-Fi intact. Keeping the firmware, `.pru` updates and map persistence on the stock storage are still being tested.
+
+Earlier results, from the v0.15 serial layout:
 
 An RD03 running **v0.15.17** successfully installed **v0.15.18** over Wi-Fi. The first confirmation expired without an upload. A physical tap authorised the second attempt. After restart the radar reported v0.15.18, resumed aircraft updates and drew the display using retained DMA. The owner also checked the display on the device.
 
@@ -429,23 +389,28 @@ Cold-start and backlight checks, serial recovery, forced rollback, timed weather
 For a custom build, install [PlatformIO](https://platformio.org/install/cli) and run the following from the repository root. For a standard installation, use the [published files](#firmware-downloads).
 
 ```bash
-pio run -e rd03 -t merge
+pio run -e rd03
 ```
 
-The merged serial image is `.pio/build/rd03/firmware-merged.bin`. The app alone is `firmware.bin` alongside it. Each OTA slot holds 3 MiB. Keep the existing partition layout and the physical mounting correction in `include/config.h` so the web rotation starts at 0°.
+This writes `.pio/build/rd03/s3-radar-360-rd03-install.bin`. It is the app with its descriptor set to GeekMagic's project name `radar21en` and the version `s3-radar-360 <version>`, with the checksum and SHA-256 recomputed (`scripts/app_image.py`). GeekMagic's updater accepts it and the firmware recognises it. A stock slot holds 5 MiB. Keep the physical mounting correction in `include/config.h` so the web rotation starts at 0°.
 
-Set the stable version (up to 15 characters) and four ASCII highlights (up to 24 characters each) in [release.json](release.json) **before building**. The build embeds these in the app. Package that same app for the browser with Python 3.11 or newer.
+Set the stable version (up to 15 characters) and four ASCII highlights (up to 24 characters each) in [release.json](release.json) **before building**. The build embeds these in the app. Package that same image for later updates with Python 3.11 or newer:
 
 ```bash
 VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["version"])')
-python3 scripts/package_update.py rd03 "$VERSION" .pio/build/rd03/firmware.bin .pio/build/rd03/plane-radar-rd03.pru
+python3 scripts/package_update.py rd03 "$VERSION" .pio/build/rd03/s3-radar-360-rd03-install.bin .pio/build/rd03/s3-radar-360-rd03.pru
 ```
 
-To install that package from the command line, run `python3 scripts/ota_upload.py <radar address> .pio/build/rd03/plane-radar-rd03.pru` and tap the radar button within 30 seconds. The script waits for the restart and prints the running version.
+To install from the command line:
+
+- On a radar running GeekMagic's firmware: `python3 scripts/stock_install.py <radar address> .pio/build/rd03/s3-radar-360-rd03-install.bin`. With curl, add `-H "Expect:"`: GeekMagic's server fails uploads sent with `Expect: 100-continue`.
+- On a radar running S3-Radar-360: `python3 scripts/ota_upload.py <radar address> .pio/build/rd03/s3-radar-360-rd03.pru`, then tap the radar button within 30 seconds. The script waits for the restart and prints the running version.
+
+`pio run -t upload` is a developer serial upload: see [docs/recovery.md](docs/recovery.md#developer-serial-upload).
 
 The RD03 retains the last frame in PSRAM and sends changed regions to the display. **Device health** reports the active mode and redraw time. To compare against plain strip drawing, remove `-DRD03_FAST_DISPLAY` from the `rd03` build flags in `platformio.ini`.
 
-GitHub Actions requires the release tag to match `v` plus the metadata version. It creates a draft with the highlights, serial image, `plane-radar-rd03.pru` and SHA-256 checksums. Radars see it only once the draft is published.
+GitHub Actions requires the release tag to match `v` plus the metadata version. It creates a draft with the highlights, `s3-radar-360-rd03-install.bin`, `s3-radar-360-rd03.pru` and SHA-256 checksums. Radars see it only once the draft is published.
 
 ### Where things are
 
@@ -453,11 +418,12 @@ GitHub Actions requires the release tag to match `v` plus the metadata version. 
 |---|---|
 | `include/config.h` | Pins, default location, timings, the release repository |
 | `platformio.ini` | Build targets |
-| `partitions/rd03.csv` | RD03 flash layout: two firmware slots and map storage |
+| `partitions/rd03.csv` | GeekMagic's stock flash layout, which the firmware runs on and never changes |
+| `src/services/install.cpp` | Layout check, trial installation and the return to GeekMagic |
 | `src/ui/radar_display.cpp` | Radar drawing |
 | `src/ui/strip_canvas.cpp`, `include/ui/retained_display.h` | Low-level drawing into the strip buffer, and the faster display mode |
 | `src/ui/theme.cpp` | Colour themes and the altitude colour scale |
-| `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and flash storage; the built-in wide-range map (`scripts/build_world_map.py`) |
+| `src/ui/map_layer.cpp`, `src/services/map_store.cpp` | Map drawing and LittleFS storage; the built-in wide-range map (`scripts/build_world_map.py`) |
 | `src/ui/status_screens.cpp` | Setup, QR and status screens |
 | `src/services/weather.cpp` | Rain frame download and playback |
 | `src/services/forecast.cpp`, `route.cpp` | Open-Meteo conditions and forecast, and adsbdb flight routes |
@@ -466,7 +432,7 @@ GitHub Actions requires the release tag to match `v` plus the metadata version. 
 | `src/services/adsb_client.cpp`, `adsb_store.cpp` | Data feeds, download and parsing |
 | `src/services/radar_location.cpp` | Location and saved locations |
 | `src/services/wifi_setup.cpp` | Wi-Fi setup and web server start-up |
-| `scripts/` | Generators for fonts, aircraft icons, the aircraft type table and the airport database; update packaging |
+| `scripts/` | Generators for fonts, aircraft icons, the aircraft type table and the airport database; install image and update packaging |
 | `tools/host_preview/`, `tools/host_tests/` | PC preview build and host tests |
 
 ### How it draws
@@ -545,15 +511,18 @@ Use the device on a trusted LAN. The settings page uses HTTP. Keep the token ret
 
 | Request | Purpose |
 |---|---|
-| `GET /api/state` | Settings, aircraft counts, alerts, places, maps, health and `update_version` (empty when unavailable) |
+| `GET /api/state` | Settings, aircraft counts, alerts, places, maps (with storage use and the PSRAM limit), health, `install` (layout, trial and original-firmware state) and `update_version` (empty when unavailable) |
 | `GET /api/state?profile=1` | Adds timing and stack samples under `health.profile` ([field definitions](docs/performance.md)) |
 | `POST /api/settings` | Form fields, any subset of those below |
 | `GET /screen.bmp` | The current screen as a 360×360 BMP |
 | `POST /api/map?size=…` | Upload a map file (multipart form); the format is described in `include/ui/map_layer.h` |
 | `POST /api/map/delete` | Remove the map in use (or map number `i`, or every map with `all=1`) |
-| `POST /api/restart` | Restart and leave safe mode |
+| `POST /api/restart` | Restart and leave safe mode (refused during a trial) |
+| `POST /api/install/keep` | Keep a trial installation |
+| `POST /api/install/revert` | End a trial and start the original GeekMagic firmware |
+| `POST /api/install/stock?token=…` | Start the original GeekMagic firmware after a confirmed `arm?method=stock` |
 | `POST /api/update/check` | Check the configured repository for a stable release |
-| `POST /api/update/arm?method=online\|file` | Returns a single-use token with a 30-second tap window. For `file`, include `version`, `digest` (64 lowercase hex characters from PRU1 bytes 56–87) and URL-encoded `notes` (embedded RD03NOTES record or empty) |
+| `POST /api/update/arm?method=online\|file\|stock` | Returns a single-use token with a 30-second tap window. For `file`, include `version`, `digest` (64 lowercase hex characters from PRU1 bytes 56–87) and URL-encoded `notes` (embedded RD03NOTES record or empty). While the original firmware is installed, `online` and `file` also need `replace_original=1`. |
 | `GET /api/update/status?token=…` | Release, progress and confirmation state |
 | `POST /api/update/install?token=…` | Install a confirmed GitHub release |
 | `POST /api/update?token=…` | Stream a confirmed update package (multipart form) |

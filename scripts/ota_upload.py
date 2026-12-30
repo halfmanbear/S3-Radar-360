@@ -60,11 +60,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("host", help="radar address, for example 192.168.1.50")
-    parser.add_argument("package", type=Path, help="update package, such as plane-radar-rd03.pru")
+    parser.add_argument("package", type=Path, help="update package, such as s3-radar-360-rd03.pru")
+    parser.add_argument("--replace-original", action="store_true",
+                        help="allow the update to overwrite the original GeekMagic firmware")
     args = parser.parse_args()
 
     data, version, digest, notes = read_package(args.package)
-    query = urllib.parse.urlencode(dict(method="file", version=version, digest=digest, notes=notes))
+    fields = dict(method="file", version=version, digest=digest, notes=notes)
+    if args.replace_original:
+        fields["replace_original"] = "1"
+    query = urllib.parse.urlencode(fields)
     armed = call(args.host, "/api/update/arm?" + query, "POST", b"")
     if "token" not in armed:
         sys.exit("arm refused: " + armed.get("error", str(armed)))

@@ -12,7 +12,7 @@ c++ -std=c++17 -DPLANE_RADAR_HOST -Iinclude \
     tools/host_tests/forecast.cpp src/services/forecast.cpp -o "$tmp/forecast"
 "$tmp/forecast"
 c++ -std=c++17 -Iinclude -Itools/host_preview -Itools/host_tests \
-    tools/host_tests/map_store.cpp src/services/map_store.cpp -o "$tmp/map_store"
+    tools/host_tests/map_store.cpp src/services/map_store.cpp -lz -o "$tmp/map_store"
 "$tmp/map_store"
 c++ -std=c++17 -Iinclude tools/host_tests/radar_extras.cpp -o "$tmp/radar_extras"
 "$tmp/radar_extras"

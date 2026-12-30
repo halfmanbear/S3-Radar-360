@@ -10,7 +10,8 @@ bool available();
 void confirmBoot();
 
 bool check();
-bool download();
+/** `replace_stock`: the user confirmed overwriting the original GeekMagic firmware. */
+bool download(bool replace_stock);
 bool busy();
 bool downloadAvailable();
 void setDisplayReady(bool ready);
@@ -22,7 +23,7 @@ unsigned progress();
 void poll(bool online);
 bool transferring();
 const Notice& onlineNotice();
-bool beginUpload(const Notice& notice);
+bool beginUpload(const Notice& notice, bool replace_stock);
 bool writeUpload(const uint8_t* data, size_t size);
 bool finishUpload();
 void abortUpload();

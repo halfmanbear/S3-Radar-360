@@ -22,6 +22,7 @@ namespace services::perf { Sample samples[Count]; }
 #include "services/weather.h"
 #include "services/map_store.h"
 #include "services/firmware_update.h"
+#include "services/install.h"
 #include "services/wifi_setup.h"
 #include "services/radar_location.h"
 #include "services/web_page.h"
@@ -65,7 +66,8 @@ void reportIdle(JsonObject h) {
 WebServer* s_server = nullptr;
 bool s_restart_needed = false;
 bool s_map_upload_ok = false;
-enum class UpdateMethod { None, File, Online };
+/** What a button tap confirms: a file upload, an online update, or a return to GeekMagic. */
+enum class UpdateMethod { None, File, Online, Stock };
 UpdateMethod s_method = UpdateMethod::None;
 uint32_t s_token = 0;
 uint32_t s_armed_at = 0;
@@ -76,6 +78,9 @@ bool s_upload_complete = false;
 bool s_upload_ok = false;
 unsigned long s_update_last_ms = 0;
 bool s_reboot_pending = false;
+/** Replace the original GeekMagic firmware: the user confirmed it when arming the update. */
+bool s_replace_stock = false;
+bool s_stock_requested = false;
 
 constexpr uint32_t kBmpHeaderSize = 14 + 40 + 12;
 constexpr uint32_t kBmpImageSize =
@@ -95,6 +100,13 @@ void handleState() {
   doc["version"] = config::kFirmwareVersion;
   doc["update_version"] = update::downloadAvailable() ? update::latest() : "";
   doc["web_update"] = update::available();
+  JsonObject inst = doc["install"].to<JsonObject>();
+  inst["layout_ok"] = install::layoutSupported();
+  if (!install::layoutSupported()) inst["problem"] = install::layoutProblem();
+  inst["trial"] = install::trial();
+  inst["trial_left_s"] = install::trialSecondsLeft();
+  inst["stock"] = install::stockAvailable();
+  inst["stock_version"] = install::stockVersion();
   doc["ip"] = WiFi.localIP().toString();
   doc["name"] = device::name();
   doc["backup_ssid"] = wifiBackupSsid();
@@ -139,9 +151,13 @@ void handleState() {
   JsonObject map = doc["map"].to<JsonObject>();
   const ui::map::Info& info = ui::map::info();
   map["present"] = info.valid;
+  map["ready"] = mapstore::ready();
   map["capacity"] = mapstore::capacity();
+  map["used"] = mapstore::usedBytes();
+  map["maps"] = mapstore::mapBytes();
   map["free"] = mapstore::freeBytes();
   map["room"] = mapstore::roomForCurrentLocation();
+  map["raw_limit"] = mapstore::rawLimit();
   map["count"] = mapstore::count();
   if (info.valid) {
     map["lat"] = serialized(String(info.lat, 4));
@@ -612,9 +628,23 @@ void handleUpdateStatus() {
 
 void handleUpdateArm() {
   const String method = s_server->arg("method");
-  if ((method != "file" && method != "online") || update::busy() || update::restartReady() ||
-      authorizationCurrent() || (method == "online" && !update::downloadAvailable())) {
-    sendResult(false, "Update unavailable or another request is pending");
+  if (method == "stock") {
+    if (!install::stockAvailable() || install::trial() || update::busy() ||
+        update::restartReady() || authorizationCurrent()) {
+      sendResult(false, "The original firmware is not available, or another request is pending");
+      return;
+    }
+  } else if ((method != "file" && method != "online") || !update::available() ||
+             update::busy() || update::restartReady() || authorizationCurrent() ||
+             (method == "online" && !update::downloadAvailable())) {
+    sendResult(false, install::trial()
+        ? "Keep this firmware before installing updates"
+        : "Update unavailable or another request is pending");
+    return;
+  }
+  s_replace_stock = argBool("replace_original");
+  if (method != "stock" && install::stockAvailable() && !s_replace_stock) {
+    sendResult(false, "This update replaces the original GeekMagic firmware. Confirm to continue.");
     return;
   }
   if (method == "file") {
@@ -627,14 +657,17 @@ void handleUpdateArm() {
     const auto nibble = [](char c) { return c <= '9' ? c-'0' : c-'a'+10; };
     for (int i = 0; i < 32; ++i)
       selected.digest[i] = (nibble(hex[i*2]) << 4) | nibble(hex[i*2+1]);
-  } else {
+  } else if (method == "online") {
     selected = update::onlineNotice();
+  } else {
+    selected = {};
   }
   bootButtonClearTaps();
   s_armed_at = millis();
   s_token = esp_random();
   s_confirmed = false;
-  s_method = method == "file" ? UpdateMethod::File : UpdateMethod::Online;
+  s_method = method == "file" ? UpdateMethod::File
+             : method == "online" ? UpdateMethod::Online : UpdateMethod::Stock;
   char response[32];
   snprintf(response, sizeof(response), "{\"token\":\"%08lx\"}", static_cast<unsigned long>(s_token));
   noCache();
@@ -650,7 +683,8 @@ void handleUpdateChunk() {
         s_upload_ok = false;
         break;
       }
-      s_upload_active = takeAuthorization(UpdateMethod::File) && update::beginUpload(selected);
+      s_upload_active = takeAuthorization(UpdateMethod::File) &&
+                        update::beginUpload(selected, s_replace_stock);
       s_upload_complete = false;
       s_upload_ok = s_upload_active;
       s_update_last_ms = millis();
@@ -684,6 +718,11 @@ void handleUpdateDone() {
 
 /** Restart on request; leaves safe mode so the next start is a normal one. */
 void handleRestart() {
+  if (install::trial()) {
+    sendResult(false, "Keep this firmware first: restarting during the trial returns to the "
+                      "original GeekMagic firmware");
+    return;
+  }
   boot::clear();
   sendResult(true, nullptr);
   s_reboot_pending = true;
@@ -721,14 +760,32 @@ void registerRoutes(WebServer& server) {
   server.on("/api/map", HTTP_POST, handleMapUploadDone, handleMapUploadChunk);
   server.on("/api/map/delete", HTTP_POST, handleMapDelete);
   server.on("/api/restart", HTTP_POST, handleRestart);
-  if (update::available()) {
+  server.on("/api/install/keep", HTTP_POST, [] {
+    sendResult(install::trial() && install::keep(), "This firmware is not on trial");
+  });
+  // During the trial a restart would do the same, so no button tap is needed.
+  server.on("/api/install/revert", HTTP_POST, [] {
+    if (!install::trial()) {
+      sendResult(false, "This firmware is not on trial");
+      return;
+    }
+    sendResult(true, nullptr);
+    s_stock_requested = true;
+  });
+  // Once kept, returning to GeekMagic needs a tap on the radar, like an update.
+  server.on("/api/install/stock", HTTP_POST, [] {
+    const bool ok = install::stockAvailable() && takeAuthorization(UpdateMethod::Stock);
+    sendResult(ok, "Tap the radar button to confirm the return to the original firmware");
+    if (ok) s_stock_requested = true;
+  });
+  if (install::layoutSupported()) {
     server.on("/api/update/status", HTTP_GET, handleUpdateStatus);
     server.on("/api/update/check", HTTP_POST, [] {
       sendResult(!authorizationCurrent() && update::check(), "An update request is already active");
     });
     server.on("/api/update/arm", HTTP_POST, handleUpdateArm);
     server.on("/api/update/install", HTTP_POST, [] {
-      sendResult(takeAuthorization(UpdateMethod::Online) && update::download(),
+      sendResult(takeAuthorization(UpdateMethod::Online) && update::download(s_replace_stock),
                  "Tap the radar button to confirm an available update");
     });
     server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
@@ -761,6 +818,14 @@ bool consumeUpdateTap(uint32_t pressed, uint32_t held) {
 bool updateInProgress() { return update::transferring() || s_upload_active; }
 
 bool rebootPending() { return s_reboot_pending || update::restartReady(); }
+
+bool consumeStockReturnRequest() {
+  const bool requested = s_stock_requested;
+  s_stock_requested = false;
+  return requested;
+}
+
+bool awaitingStockTap() { return updateAwaitingTap() && s_method == UpdateMethod::Stock; }
 
 bool consumeRestartRequest() {
   const bool needed = s_restart_needed;

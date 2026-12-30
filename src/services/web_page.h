@@ -61,7 +61,10 @@ input[type=file]{max-width:100%;color:var(--dim)}
 <div id="alert" style="display:none;flex-basis:100%;background:#5a0d0a;border:1px solid var(--warn);border-radius:10px;padding:8px 12px;font-weight:600"></div>
 <div id="safe" style="display:none;flex-basis:100%;background:#4a3200;border:1px solid #ffbe46;border-radius:10px;padding:10px 12px">
  <b>Safe mode.</b> <span id="safetext"></span>
- <div class="acts"><button id="safemaps">Remove all maps</button><button class="pri" id="saferestart">Restart normally</button></div></div></header>
+ <div class="acts"><button id="safemaps">Remove all maps</button><button class="pri" id="saferestart">Restart normally</button></div></div>
+<div id="trial" style="display:none;flex-basis:100%;background:#0d3324;border:1px solid var(--acc);border-radius:10px;padding:10px 12px">
+ <b>Trial installation.</b> <span id="trialtext"></span>
+ <div class="acts"><button class="pri" id="keepfw">Keep this firmware</button><button id="revertfw">Return to original firmware</button></div></div></header>
 <a id="fwalert" hidden href="#fwcard" style="grid-column:1/-1;color:#ffbe5f"></a>
 
 <div class="card">
@@ -192,11 +195,16 @@ input[type=file]{max-width:100%;color:var(--dim)}
  <h2>Device health</h2>
  <table id="health" style="width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums"></table>
 </div>
-<div class="card" id="fwcard" hidden>
+<div class="card" id="fwcard">
  <h2>Firmware update</h2>
  <div>Installed <span id="ver">&hellip;</span> · Latest stable <span id="latestver">—</span></div>
+ <div id="fwlayout" style="color:var(--warn)"></div>
+ <div id="fwctl">
  <div class="acts"><button id="fwcheck">Check for updates</button><button class="pri" id="fwgo" disabled>Install update</button></div>
  <div class="acts"><input type="file" id="fwfile" accept=".pru"><button id="fwupload">Upload update file</button></div>
+ </div>
+ <div id="stockrow" hidden style="margin-top:10px"><div id="stocktext"></div>
+  <div class="acts"><button id="stockgo">Return to original firmware</button></div></div>
  <div id="fwnote" role="status" style="min-height:1.4em;margin-top:8px"></div>
  <small>Use the .pru package for your board. Tap the radar button when prompted.</small>
 </div>
@@ -214,7 +222,19 @@ async function post(o){
   return j;
 }
 function fill(s){
-  $('fwcard').hidden=!s.web_update;
+  const ins=s.install||{};
+  $('trial').style.display=ins.trial?'':'none';
+  if(ins.trial){
+    const left=ins.trial_left_s,mm=Math.floor(left/60),ss=String(left%60).padStart(2,'0');
+    $('trialtext').textContent='Unless you keep this firmware, the radar returns to the original GeekMagic firmware '+
+      ins.stock_version+' in '+mm+':'+ss+', on any restart, or when its button is held for 8 seconds. '+
+      'GeekMagic keeps its own settings either way.';
+  }
+  $('fwlayout').textContent=ins.layout_ok?'':'Updates and map storage are off: '+ins.problem+'.';
+  $('fwctl').hidden=!s.web_update;
+  $('stockrow').hidden=!ins.stock||ins.trial;
+  if(ins.stock)$('stocktext').textContent='The original GeekMagic firmware '+ins.stock_version+
+    ' is still installed in the other firmware slot. The next update replaces it.';
   $('fwalert').hidden=!s.update_version;
   $('fwalert').textContent='Firmware '+s.update_version+' available · Review update';
   if(!updating){
@@ -245,7 +265,8 @@ function fill(s){
   $('mapstat').textContent=(m.present?'Map for this location: '+kb(m.bytes)+(m.offset_km>5?' (made '+m.offset_km+' km away)':'')+
     (m.reach_km<60?' (older map: download again to see it at 50 km)':''):
     'No map for this location')+(others>0?' · '+others+' more stored for other locations':'')+
-    ' · '+kb(m.free)+' free of '+kb(m.capacity);
+    (m.ready?' · maps use '+kb(m.maps)+' · '+kb(m.free)+' free of '+kb(m.capacity)+' (shared with GeekMagic\u2019s files)':
+      ' · map storage is not available');
   fillPlaces(s);
   $('mapdel').style.display=m.present?'':'none';
   const age=s.data_age_s<0?'waiting for data':(s.data_age_s>30?'stale data · '+s.data_age_s+' s since last update':'live');
@@ -475,14 +496,15 @@ $('mapget').onclick=async()=>{
   try{
     const t0=Date.now();
     if(!st.map.room)throw new Error('No free space to stage a map');
-    const r=await buildMap(+st.lat,+st.lon,st.map.room,mapnote);
+    const r=await buildMap(+st.lat,+st.lon,{raw:st.map.raw_limit,stored:st.map.room},mapnote);
     const t1=Date.now();
     mapnote('Sending '+Math.round(r.blob.length/1024)+' KB to the radar\u2026');
     const fd=new FormData();fd.append('map',new Blob([r.blob]),'map.bin');
     const j=await(await fetch('/api/map?size='+r.blob.length,{method:'POST',body:fd})).json();
     if(!j.ok)throw new Error(j.error);
     const secs=ms=>Math.max(1,Math.round(ms/1000))+' s';
-    mapnote('Map installed ('+Math.round(r.blob.length/1024)+' KB; download '+secs(t1-t0)+', sending '+secs(Date.now()-t1)+')'+(r.skipped.length?' (could not get: '+r.skipped.join(', ')+')':''),r.skipped.length>0);
+    const packed=r.raw>r.blob.length?', compressed from '+Math.round(r.raw/1024)+' KB':'';
+    mapnote('Map installed ('+Math.round(r.blob.length/1024)+' KB'+packed+'; download '+secs(t1-t0)+', sending '+secs(Date.now()-t1)+')'+(r.skipped.length?' (could not get: '+r.skipped.join(', ')+')':''),r.skipped.length>0);
   }catch(e){mapnote('Map download failed: '+(e.message||e),true)}
   $('mapget').disabled=false;load();shot(300);
 };
@@ -567,7 +589,7 @@ $('fwcheck').onclick=()=>fwAction(async()=>{
 });
 async function fwConfirm(method,file){
   if(file){
-    if(file.size<124||file.size>3145816)throw Error('Invalid package size');
+    if(file.size<124||file.size>5242968)throw Error('Invalid package size');
     const bytes=new Uint8Array(await file.arrayBuffer());
     const ascii=new TextDecoder('latin1');
     const header=ascii.decode(bytes.slice(0,52)).split('\0');
@@ -576,6 +598,11 @@ async function fwConfirm(method,file){
     const digest=Array.from(bytes.slice(56,88),b=>b.toString(16).padStart(2,'0')).join('');
     const notes=ascii.decode(bytes).match(/RD03NOTES\|[0-9.]+\|(?:[ -{}~]{1,24}\|){4}END/)?.[0]||'';
     method+='&'+new URLSearchParams({version,digest,notes});
+  }
+  if(method!=='stock'&&st&&st.install&&st.install.stock){
+    if(!confirm('This update replaces the original GeekMagic firmware '+st.install.stock_version+
+      '. After it, going back to GeekMagic needs a USB serial adapter. Continue?'))throw Error('Update cancelled');
+    method+='&replace_original=1';
   }
   const auth=await fwRequest('/arm?method='+method,'POST');
   const query='?token='+encodeURIComponent(auth.token);
@@ -618,6 +645,27 @@ $('fwupload').onclick=()=>{
     return true
   })
 };
+
+async function installPost(path){
+  const j=await(await fetch('/api/install/'+path,{method:'POST'})).json();
+  if(!j.ok)throw Error(j.error||'Request failed');
+}
+$('keepfw').onclick=async()=>{
+  try{await installPost('keep');fwnote('Firmware kept. The original GeekMagic firmware stays in the other slot until the next update.')}
+  catch(e){fwnote(e.message,true)}
+  load()};
+$('revertfw').onclick=async()=>{
+  if(!confirm('Return to the original GeekMagic firmware now?'))return;
+  try{await installPost('revert');$('trialtext').textContent='Returning to the original firmware\u2026'}
+  catch(e){fwnote(e.message,true)}};
+$('stockgo').onclick=()=>fwAction(async()=>{
+  if(!confirm('Start the original GeekMagic firmware '+st.install.stock_version+
+    '? To come back, install S3-Radar-360 again from GeekMagic\u2019s web page.'))return false;
+  const query=await fwConfirm('stock');
+  await installPost('stock'+query);
+  fwnote('Returning to the original firmware\u2026');
+  return true
+});
 
 /*MAPGEN-BEGIN*/
 // Builds the radar's map file from OpenStreetMap (Overpass API). Everything
@@ -717,7 +765,22 @@ function mapEncode(lines,labels,tol,lat,lon){
   dv.setUint32(12,mapCrc32(out,32),true);
   return out;
 }
-async function buildMap(lat,lon,maxBytes,say){
+// Compressed file: "C3MZ", u32 deflate length, the plain 32-byte header, raw
+// deflate of the rest (services/map_store.h). Plain if the browser cannot
+// compress or compression does not help.
+async function mapPack(blob){
+  try{
+    const z=new Uint8Array(await new Response(new Blob([blob.subarray(32)]).stream()
+      .pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    if(40+z.length>=blob.length)return blob;
+    const out=new Uint8Array(40+z.length);
+    out.set([67,51,77,90]);new DataView(out.buffer).setUint32(4,z.length,true);
+    out.set(blob.subarray(0,32),8);out.set(z,40);
+    return out
+  }catch(e){return blob}
+}
+// limits.raw: largest map the radar can load; limits.stored: free file space.
+async function buildMap(lat,lon,limits,say){
   const cosLat=Math.cos(lat*Math.PI/180);
   const box=km=>'('+[lat-km/111,lon-km/(111*cosLat),lat+km/111,lon+km/(111*cosLat)].map(v=>v.toFixed(5)).join(',')+')';
   // B: full detail. W: the wide area, major features only (drawn at 50 km).
@@ -789,8 +852,11 @@ async function buildMap(lat,lon,maxBytes,say){
   say('Preparing map\u2026');
   // Coarsen the outlines until the file fits the radar's storage.
   for(let tol=40/MAP_UNIT_M;;tol*=2){            // from 40 m
-    const blob=mapEncode(lines,labels,tol,lat,lon);
-    if(blob.length<=maxBytes)return{blob,skipped};
+    const raw=mapEncode(lines,labels,tol,lat,lon);
+    if(raw.length<=limits.raw){
+      const blob=await mapPack(raw);
+      if(blob.length<=limits.stored)return{blob,raw:raw.length,skipped};
+    }
     if(tol*MAP_UNIT_M>640)throw new Error('this area has too much detail to fit');
   }
 }

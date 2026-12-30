@@ -355,6 +355,41 @@ void statusScreenUpdateConfirm(const services::update::Notice& notice, unsigned 
   statusScreenUpdateCountdown(seconds);
 }
 
+void statusScreenStockConfirm(const char* stock_version, unsigned seconds) {
+  char version[40];
+  snprintf(version, sizeof(version), "GeekMagic %.20s", stock_version);
+  const TextLine lines[] = {
+      {"RETURN TO", UiFont::kCardinal20, kAmber},
+      {"ORIGINAL FIRMWARE", UiFont::kCardinal20, kAmber},
+      {version, UiFont::kBody22, config::kTextOnBlack},
+      {"Radar settings stay saved", UiFont::kCardinal20, kColorDim},
+      {"TAP TO CONFIRM", UiFont::kBody22, kAmber},
+  };
+  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
+  statusScreenUpdateCountdown(seconds);
+}
+
+void statusScreenRevertHold(unsigned seconds_left) {
+  char buf[24];
+  snprintf(buf, sizeof(buf), "Keep holding %u sec", seconds_left);
+  const TextLine lines[] = {
+      {"TRIAL INSTALL", UiFont::kCardinal20, kAmber},
+      {buf, UiFont::kBody22, config::kTextOnBlack},
+      {"to return to the", UiFont::kCardinal20, kColorDim},
+      {"original firmware", UiFont::kCardinal20, kColorDim},
+  };
+  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
+}
+
+void statusScreenReturningToStock() {
+  const TextLine lines[] = {
+      {"Returning to", UiFont::kTitle26, kColorGreen},
+      {"original firmware", UiFont::kTitle26, kColorGreen},
+      {"Restarting...", UiFont::kBody22, config::kTextOnBlack},
+  };
+  drawTextBlock(config::kColorBlack, lines, sizeof(lines) / sizeof(lines[0]));
+}
+
 void statusScreenUpdateCountdown(unsigned seconds) {
   // Replace the entire timer in one push, including the old tens digit.
   char buf[16];

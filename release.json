@@ -1,9 +1,9 @@
 {
-  "version": "0.15.22",
+  "version": "0.16.0",
   "highlights": [
-    "Clearer update text",
-    "Brighter status labels",
-    "Larger countdown",
-    "Improved Wi-Fi screens"
+    "Installs from GeekMagic",
+    "Keeps original firmware",
+    "30 min trial with undo",
+    "Compressed map storage"
   ]
 }

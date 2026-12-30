@@ -25,5 +25,9 @@ unsigned secondsLeft();
 bool consumeUpdateTap(uint32_t pressed, uint32_t held);
 /** True after a successful firmware upload: restart the device. */
 bool rebootPending();
+/** True once after the user asked for the original GeekMagic firmware. */
+bool consumeStockReturnRequest();
+/** The tap being waited for confirms a return to the original firmware, not an update. */
+bool awaitingStockTap();
 
 }  // namespace services::web

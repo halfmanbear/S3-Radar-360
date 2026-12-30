@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "release_notes.h"
+#include "services/install.h"
 
 // The Arduino WiFiClientSecure library has a different header of the same name.
 extern "C" esp_err_t esp_crt_bundle_attach(void* config);
@@ -26,7 +27,7 @@ namespace {
 constexpr size_t kImagePrefixSize = 36;
 constexpr size_t kReleaseLimit = 24576;
 constexpr uint32_t kRequestTimeoutMs = 180000;
-constexpr char kAsset[] = "plane-radar-";  // followed by the board ID and .pru
+constexpr char kAsset[] = "s3-radar-360-";  // followed by the board ID and .pru
 
 std::atomic<bool> s_busy{false};
 std::atomic<bool> s_restart{false};
@@ -39,27 +40,21 @@ Schedule schedule;
 Notice online;
 std::atomic<bool> transferring_now{false};
 
+/**
+ * The other stock firmware slot. Nothing while the layout is not the stock
+ * one, or during a trial installation: a trial is kept or undone first.
+ */
 const esp_partition_t* slot() {
-  if (!config::kWebFirmwareUpdate) return nullptr;
-  const auto* running = esp_ota_get_running_partition();
-  const auto* next = esp_ota_get_next_update_partition(nullptr);
-  const auto* data = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
-                                             ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
-  if (!running || !next || !data || running == next ||
-      running->size != config::kUpdateSlotLength || next->size != config::kUpdateSlotLength ||
-      data->address != 0xe000 || data->size != 0x2000) return nullptr;
-  const auto supported = [](const esp_partition_t* part) {
-    return (part->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 && part->address == 0x10000) ||
-           (part->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1 &&
-            part->address == 0x10000 + config::kUpdateSlotLength);
-  };
-  return supported(running) && supported(next) ? next : nullptr;
+  if (!config::kWebFirmwareUpdate || install::trial()) return nullptr;
+  const auto* next = install::updateSlot();
+  return next && next->size == config::kUpdateSlotLength ? next : nullptr;
 }
 
 class PackageWriter {
  public:
-  void begin(const Notice& selected, bool local) {
+  void begin(const Notice& selected, bool local, bool replace_stock) {
     reset();
+    replace_stock_ = replace_stock;
     expected_version_ = selected.version;
     local_ = local ? &selected : nullptr;
     record_.begin(selected);
@@ -130,9 +125,13 @@ class PackageWriter {
         memcmp(image + 32, "\x32\x54\xcd\xab", 4) != 0) {
       return fail("Package does not contain a compatible app image");
     }
+    if (install::stockAvailable() && !replace_stock_) {
+      return fail("Confirm that this update replaces the original GeekMagic firmware");
+    }
     if (esp_ota_begin(partition_, OTA_WITH_SEQUENTIAL_WRITES, &handle_) != ESP_OK) {
       return fail("Could not open the inactive firmware slot");
     }
+    install::forgetStock();  // the slot has started to be erased
     mbedtls_sha256_init(&sha_);
     sha_ready_ = true;
     if (mbedtls_sha256_starts_ret(&sha_, 0)) return fail("Could not start SHA-256");
@@ -166,6 +165,7 @@ class PackageWriter {
   RecordCheck record_;
   const Notice* local_ = nullptr;
   const char* expected_version_ = nullptr;
+  bool replace_stock_ = false;
 };
 
 PackageWriter s_writer;
@@ -311,9 +311,11 @@ bool checkRelease() {
   return false;
 }
 
+bool s_replace_stock = false;
+
 void updateTask(void* download) {
   if (download) {
-    s_writer.begin(online, false);
+    s_writer.begin(online, false, s_replace_stock);
     Request request(true);
     if (githubGet(s_download_url, request)) {
       s_writer.finish();
@@ -329,9 +331,10 @@ void updateTask(void* download) {
   vTaskDelete(nullptr);
 }
 
-bool startTask(bool install) {
+bool startTask(bool install, bool replace_stock = false) {
   if (!available() || s_busy || s_restart || (install && s_download_url.isEmpty())) return false;
   transferring_now = install;
+  s_replace_stock = replace_stock;
   s_status = install ? "Connecting to GitHub" : "Checking GitHub releases";
   s_progress = 0;
   s_busy = true;
@@ -352,6 +355,8 @@ void setDisplayReady(bool ready) { s_display_ready = ready; }
 
 void confirmBoot() {
   Serial.println(RELEASE_RECORD);
+  // A trial installation is kept only when the user asks (services::install).
+  if (install::trial()) return;
   esp_ota_img_states_t state;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
       state == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -363,7 +368,7 @@ void confirmBoot() {
 }
 
 bool check() { return startTask(false); }
-bool download() { return startTask(true); }
+bool download(bool replace_stock) { return startTask(true, replace_stock); }
 bool busy() { return s_busy; }
 bool downloadAvailable() { return !s_busy && !s_download_url.isEmpty() && !s_restart; }
 bool restartReady() { return s_restart; }
@@ -378,11 +383,11 @@ void poll(bool connected) {
 bool transferring() { return transferring_now; }
 const Notice& onlineNotice() { return online; }
 
-bool beginUpload(const Notice& notice) {
+bool beginUpload(const Notice& notice, bool replace_stock) {
   if (!available() || s_busy || s_restart) return false;
   s_busy = true;
   transferring_now = true;
-  s_writer.begin(notice, true);
+  s_writer.begin(notice, true, replace_stock);
   return true;
 }
 

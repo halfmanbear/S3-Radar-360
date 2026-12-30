@@ -9,7 +9,7 @@ import struct
 from pathlib import Path
 
 TARGETS = {
-    "rd03": (9, 0x300000),
+    "rd03": (9, 0x500000),  # one stock GeekMagic firmware slot
 }
 
 

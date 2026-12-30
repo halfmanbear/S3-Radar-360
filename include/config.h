@@ -53,7 +53,8 @@ constexpr bool kDisplayBacklightInvert = true;
 constexpr bool kDisplaySpi3Wire = false;
 constexpr bool kWebFirmwareUpdate = true;
 constexpr char kUpdateTarget[] = "rd03";
-constexpr uint32_t kUpdateSlotLength = 0x300000;
+/** One stock GeekMagic firmware slot (partitions/rd03.csv). */
+constexpr uint32_t kUpdateSlotLength = 0x500000;
 /** Hold the button this long to erase Wi-Fi and settings. */
 constexpr unsigned long kBootResetHoldMs = 20000UL;
 /** Holding this long steps to the next range, without waiting for release. */
