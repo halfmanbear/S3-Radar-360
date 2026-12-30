@@ -1549,24 +1549,78 @@ void buildFrame() {
 void drawWeather() {
   using namespace services::weather;
   if (!s_weather.pixels) return;
-  const uint32_t opacity = s_weather_page ? 21 : 14;
-  for (int y = std::max(s_by, kCy - kRingR); y < std::min(s_by + kBandH, kCy + kRingR + 1); ++y) {
+  const uint16_t* cells = s_weather.pixels;
+  const uint8_t* alpha = coverage(cells);
+  const int32_t opacity = s_weather_page ? 21 : 14;
+  // Bilinear between cell centres (screen 3i + 1): a pixel lies 0, 1/3 or 2/3
+  // of the way to the next centre. Weights are out of 256.
+  static constexpr int32_t kWeight[kStep] = {0, 85, 171};
+  // One row blended vertically: coverage out of 1 << 16, premultiplied RGB565
+  // channels times 256. [kSide] repeats the last cell for the right edge.
+  struct Column {
+    int32_t a, r, g, b;
+    bool operator==(const Column& o) const { return a == o.a && r == o.r && g == o.g && b == o.b; }
+  };
+  static Column row[kSide + 1];
+  const int y0 = std::max(s_by, kCy - kRingR), y1 = std::min(s_by + kBandH, kCy + kRingR + 1);
+  for (int y = y0; y < y1; ++y) {
+    const int j = (y + kStep - 1) / kStep - 1;  // cell centre at or above y
+    const int32_t wy = kWeight[(y + kStep - 1) % kStep];
+    const int top = std::max(j, 0) * kSide, bottom = std::min(j + 1, kSide - 1) * kSide;
+    bool any = false;
+    for (int i = 0; i < kSide; ++i) {
+      const uint32_t a0 = alpha[top + i], a1 = alpha[bottom + i];
+      if (!(a0 | a1)) {
+        row[i] = {};
+        continue;
+      }
+      any = true;
+      const uint32_t c0 = cells[top + i], c1 = cells[bottom + i];
+      const auto mix = [&](uint32_t v0, uint32_t v1) { return int32_t((256 - wy) * v0 + wy * v1); };
+      row[i] = {mix(a0 + (a0 >> 7), a1 + (a1 >> 7)), mix(c0 >> 11, c1 >> 11),
+                mix((c0 >> 5) & 63, (c1 >> 5) & 63), mix(c0 & 31, c1 & 31)};
+    }
+    if (!any) continue;
+    row[kSide] = row[kSide - 1];
     const int dy = y - kCy;
     const int half = isqrt32(kRingR * kRingR - dy * dy);
-    const auto* row = s_weather.pixels + (y / kStep) * kSide;
     auto* out = s_px + (y - s_by) * kW;
-    for (int x = kCx - half; x <= kCx + half;) {
-      const int cell = x / kStep;
-      const int end = std::min((cell + 1) * kStep, kCx + half + 1);
-      const uint16_t color = row[cell];
-      if (color) {
-        // The scope is flat within a cell except at a shoreline.
-        const uint16_t bg = out[x];
-        const uint16_t blended = swap16(mix565(swap16(bg), color, opacity));
-        for (; x < end; ++x)
-          out[x] = out[x] == bg ? blended : swap16(mix565(swap16(out[x]), color, opacity));
+    // Coverage a and premultiplied colour over bg, exactly mix565 when solid:
+    // out = (bg * (2^21 - opacity * a) + opacity * 256 * colour) >> 21.
+    const auto blend = [](uint16_t px, int32_t keep, int32_t r, int32_t g, int32_t b) {
+      const uint32_t bg = swap16(px);
+      return swap16(static_cast<uint16_t>(
+          (((int32_t(bg >> 11) * keep + r) >> 21) << 11) |
+          (((int32_t((bg >> 5) & 63) * keep + g) >> 21) << 5) |
+          ((int32_t(bg & 31) * keep + b) >> 21)));
+    };
+    for (int x = kCx - half, end = kCx + half + 1; x < end;) {
+      const int i = (x + kStep - 1) / kStep - 1;  // cell centre at or left of x
+      const int next = std::min(end, i * kStep + kStep + 1);
+      const Column& left = row[std::max(i, 0)];
+      const Column& right = row[i + 1];
+      if (!(left.a | right.a)) {
+        x = next;
+        continue;
       }
-      x = end;
+      if (left == right) {
+        // Flat between the two centres: one colour, and one result per background.
+        const int32_t keep = (1 << 21) - opacity * left.a;
+        const int32_t r = opacity * left.r << 8, g = opacity * left.g << 8, b = opacity * left.b << 8;
+        uint16_t bg = out[x], blended = blend(bg, keep, r, g, b);
+        for (; x < next; ++x) {
+          if (out[x] != bg) blended = blend(bg = out[x], keep, r, g, b);
+          out[x] = blended;
+        }
+        continue;
+      }
+      for (; x < next; ++x) {
+        const int32_t wx = kWeight[(x + kStep - 1) % kStep];
+        const auto mix = [&](int32_t v0, int32_t v1) { return ((256 - wx) * v0 + wx * v1) >> 8; };
+        const int32_t a = mix(left.a, right.a);
+        out[x] = blend(out[x], (1 << 21) - opacity * a, opacity * mix(left.r, right.r) << 8,
+                       opacity * mix(left.g, right.g) << 8, opacity * mix(left.b, right.b) << 8);
+      }
     }
   }
 }

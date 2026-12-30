@@ -77,7 +77,7 @@ int main() {
   assert(tight.x[59] <= wide.x[60] && tight.x[60] >= wide.x[59]);
   assert(tight.y[59] <= wide.y[60] && tight.y[60] >= wide.y[59]);
   assert(project({84.99f, 179.99f, 33.333f}, wide));
-  assert(wide.x[0] < (256 << wide.zoom) && wide.x[kSide - 1] >= (256 << wide.zoom));
+  assert(texelOf(wide.x[0]) < (256 << wide.zoom) && texelOf(wide.x[kSide - 1]) >= (256 << wide.zoom));
   assert(!project({89.0f, 0.0f, 33.333f}, wide));
 
   char label[6];

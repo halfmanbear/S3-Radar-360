@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 
 #include "services/crash_trace.h"
 #include "services/forecast.h"
@@ -44,15 +45,7 @@ Request s_request;
 Slot s_slots[kHistory];
 uint16_t* s_scratch;
 uint16_t* s_display;
-// Inverse projection for one tile. Several screen cells can share a texel.
-struct Span {
-  uint8_t first, end;
-  void add(int i) {
-    if (!end) first = i;
-    end = i + 1;
-  }
-};
-Span columns[kTile], rows[kTile];
+Resampler* s_resampler;
 time_t displayed;
 esp_http_client_handle_t client;
 void disconnect() {
@@ -174,17 +167,9 @@ void drawPng(void* user, uint32_t x, uint32_t y, uint_fast8_t stride, size_t len
              const uint8_t* argb) {
   if (y >= kTile || x >= kTile || !len || x + (len - 1) * stride >= kTile) return;
   static_cast<Decode*>(user)->pixels += len;
-  const Span row = rows[y];
-  if (!row.end) return;
-  for (size_t i = 0; i < len; ++i, argb += 4, x += stride) {
-    const Span col = columns[x];
-    if (!col.end || argb[0] < 32) continue;
-    uint8_t r = argb[1], g = argb[2], b = argb[3];
-    recolourPrecip(r, g, b);
-    const auto color = std::max<uint16_t>(1, ui::radar::rgb565(r, g, b));
-    for (int j = row.first; j < row.end; ++j)
-      std::fill(s_scratch + j*kSide + col.first, s_scratch + j*kSide + col.end, color);
-  }
+  if (!s_resampler->rowUsed(y)) return;
+  for (size_t i = 0; i < len; ++i, argb += 4, x += stride)
+    s_resampler->add(x, y, argb[1], argb[2], argb[3], argb[0]);
 }
 
 bool decodeTile() {
@@ -204,38 +189,26 @@ bool decodeTile() {
 bool fetchFrame(const Request& request, const Sampling& sample, const char* host,
                 const Entry& frame, time_t latest) {
   perf::Timer timer(perf::Frame);
-  memset(s_scratch, 0, kPixels * sizeof(*s_scratch));
+  Resampler& resampler = *s_resampler;
+  if (!resampler.begin(sample)) return false;
+  resampler.clear();
   const int tiles = 1 << sample.zoom;
-  int previous_y = -1;
-  for (int row = 0; row < kSide; ++row) {
-    if (sample.y[row] < 0) continue;
-    const int ty = sample.y[row] / kTile;
-    if (ty == previous_y) continue;
-    previous_y = ty;
-    for (int col = 0; col < kSide;) {
+  for (int ty = resampler.tile_y0; ty <= resampler.tile_y1; ++ty) {
+    for (int column = resampler.tile_x0; column <= resampler.tile_x1; ++column) {
       if (!wanted(request, frame.time, latest)) return false;
-      const int world = tiles * kTile;
-      const int source_x = (sample.x[col] % world + world) % world;
-      const int tx = source_x / kTile;
-      int end = col + 1;
-      while (end < kSide && sample.x[end] - sample.x[col] < kTile - source_x % kTile) ++end;
+      const int tx = (column % tiles + tiles) % tiles;
       char url[210];
       snprintf(url, sizeof(url), "%s%s/256/%d/%d/%d/2/1_1.png", host,
                frame.path, sample.zoom, tx, ty);
       trace::mark(trace::kWeather, trace::kWeatherTile);
       if (!get(url, kBodyCapacity - 1, request, frame.time, latest)) return false;
       trace::mark(trace::kWeather, trace::kWeatherDecode);
-      memset(rows, 0, sizeof(rows));
-      memset(columns, 0, sizeof(columns));
-      for (int y = row; y < kSide && sample.y[y] >= 0 && sample.y[y] / kTile == ty; ++y)
-        rows[sample.y[y] % kTile].add(y);
-      for (int x = col; x < end; ++x)
-        columns[source_x % kTile + sample.x[x] - sample.x[col]].add(x);
+      resampler.selectTile(column, ty);
       if (!decodeTile()) return false;
       vTaskDelay(1);
-      col = end;
     }
   }
+  resampler.finish(s_scratch);
   return true;
 }
 
@@ -338,23 +311,26 @@ void worker(void*) {
 }  // namespace
 
 void init() {
-  const size_t raster_size = kPixels * sizeof(uint16_t);
+  constexpr size_t raster_size = kRasterBytes;
+  static_assert(raster_size % alignof(Resampler) == 0 && kBodyCapacity % alignof(Resampler) == 0);
   auto* memory = static_cast<uint8_t*>(heap_caps_malloc(
-      (kHistory + 2) * raster_size + kBodyCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      (kHistory + 2) * raster_size + kBodyCapacity + sizeof(Resampler),
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!memory) return;
   s_lock = xSemaphoreCreateMutex();
   if (!s_lock) {
     free(memory);
     return;
   }
-  auto* at = reinterpret_cast<uint16_t*>(memory);
+  uint8_t* at = memory;
   for (auto& slot : s_slots) {
-    slot.pixels = at;
-    at += kPixels;
+    slot.pixels = reinterpret_cast<uint16_t*>(at);
+    at += raster_size;
   }
-  s_scratch = at;
-  s_display = at + kPixels;
-  s_body = reinterpret_cast<uint8_t*>(at + 2 * kPixels);
+  s_scratch = reinterpret_cast<uint16_t*>(at);
+  s_display = reinterpret_cast<uint16_t*>(at + raster_size);
+  s_body = at + 2 * raster_size;
+  s_resampler = new (s_body + kBodyCapacity) Resampler;
   // Idle priority, like the ADS-B task: together their TLS handshakes and
   // decoding could otherwise keep core 0's idle task (and its watchdog) out.
   if (xTaskCreatePinnedToCore(worker, "weather", 12288, nullptr, tskIDLE_PRIORITY, &s_task,
@@ -407,7 +383,7 @@ Frame snapshot(View view, Mode mode, uint32_t now) {
     }
     if (selected) {
       if (displayed != selected->time) {
-        memcpy(s_display, selected->pixels, kPixels * sizeof(*s_display));
+        memcpy(s_display, selected->pixels, kRasterBytes);
         displayed = selected->time;
       }
       result = {s_display, selected->time,

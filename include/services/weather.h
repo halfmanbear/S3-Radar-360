@@ -11,6 +11,14 @@ namespace services::weather {
 constexpr int kStep = 3;
 constexpr int kSide = 120;
 constexpr size_t kPixels = kSide * kSide;
+/** A raster: kPixels premultiplied RGB565 cells, then kPixels coverage bytes
+ *  (0 = clear, 255 = solid). Cell (i, j) is centred on screen pixel
+ *  (i * kStep + 1, j * kStep + 1). */
+constexpr size_t kRasterBytes = kPixels * (sizeof(uint16_t) + 1);
+inline uint8_t* coverage(uint16_t* raster) { return reinterpret_cast<uint8_t*>(raster + kPixels); }
+inline const uint8_t* coverage(const uint16_t* raster) {
+  return reinterpret_cast<const uint8_t*>(raster + kPixels);
+}
 constexpr size_t kHistory = 7;
 constexpr uint32_t kRefreshMs = 600000;
 

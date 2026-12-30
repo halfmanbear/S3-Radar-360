@@ -119,58 +119,60 @@ bool available() { return services::device::showWeather(); }
 
 Frame snapshot(View view, Mode mode, uint32_t) {
   if (mode == Mode::Off) return {};
+  const char* when = std::getenv("C3_WEATHER_TIME");
+  time_t stamp = when ? std::atol(when) : 1784550600;
+  // C3_BENCH_REBUILD: a new frame every draw, as during playback.
+  static time_t frames = 0;
+  if (std::getenv("C3_BENCH_REBUILD")) stamp += ++frames;
+  static uint16_t raster[kRasterBytes / sizeof(uint16_t)];
+  static View cached{};
+  static bool ready = false;
+  if (ready && view == cached) return {raster, stamp, State::Ready};
   Sampling sampling;
-  if (!project(view, sampling)) return {nullptr, 0, State::Unavailable};
-  static uint16_t pixels[kPixels];
+  static Resampler resampler;
+  if (!project(view, sampling) || !resampler.begin(sampling)) return {nullptr, 0, State::Unavailable};
+  resampler.clear();
   // C3_WEATHER_TILES=<dir> samples real RainViewer tiles, saved as raw
   // 256x256 RGBA files named <zoom>_<x>_<y>.rgba, like the firmware does.
-  if (const char* dir = std::getenv("C3_WEATHER_TILES")) {
-    const int world = kTile << sampling.zoom;
-    for (int y = 0; y < kSide; ++y) {
-      for (int x = 0; x < kSide; ++x) {
-        uint16_t v = 0;
-        const int sx = (sampling.x[x] % world + world) % world, sy = sampling.y[y];
-        if (sy >= 0) {
-          static std::map<std::string, std::string> tiles;
-          const std::string name = std::string(dir) + "/" + std::to_string(sampling.zoom) + "_" +
-                                   std::to_string(sx / kTile) + "_" + std::to_string(sy / kTile) + ".rgba";
-          auto found = tiles.find(name);
-          if (found == tiles.end()) found = tiles.emplace(name, slurp(name)).first;
-          const std::string& tile = found->second;
-          if (tile.size() != kTile * kTile * 4) {
-            std::printf("need tile %d/%d/%d\n", sampling.zoom, sx / kTile, sy / kTile);
-            return {nullptr, 0, State::Unavailable};
-          }
-          const auto* p = reinterpret_cast<const uint8_t*>(tile.data()) + ((sy % kTile) * kTile + sx % kTile) * 4;
-          uint8_t r = p[0], g = p[1], b = p[2];
-          recolourPrecip(r, g, b);  // as the firmware's tile decoder does
-          if (p[3] >= 32) v = std::max<uint16_t>(1, ui::radar::rgb565(r, g, b));
+  const char* dir = std::getenv("C3_WEATHER_TILES");
+  // Otherwise a synthetic echo anchored 4 km east and 3 km north of the radar.
+  const double world = kTile << sampling.zoom;
+  const double lat = (view.lat + 3.0 / 111.0) * kPi / 180;
+  const int cx = int(floor((view.lon + 4.0 / (111.0 * cos(view.lat * kPi / 180)) + 180) * world / 360));
+  const int cy = int(floor((1 - asinh(tan(lat)) / kPi) * world / 2));
+  const int tiles = 1 << sampling.zoom;
+  for (int ty = resampler.tile_y0; ty <= resampler.tile_y1; ++ty) {
+    for (int column = resampler.tile_x0; column <= resampler.tile_x1; ++column) {
+      resampler.selectTile(column, ty);
+      const int tx = (column % tiles + tiles) % tiles;
+      if (dir) {
+        const std::string name = std::string(dir) + "/" + std::to_string(sampling.zoom) + "_" +
+                                 std::to_string(tx) + "_" + std::to_string(ty) + ".rgba";
+        const std::string tile = slurp(name);
+        if (tile.size() != kTile * kTile * 4) {
+          std::printf("need tile %d/%d/%d\n", sampling.zoom, tx, ty);
+          return {nullptr, 0, State::Unavailable};
         }
-        pixels[y * kSide + x] = v;
+        const auto* p = reinterpret_cast<const uint8_t*>(tile.data());
+        for (int y = 0; y < kTile; ++y)
+          for (int x = 0; x < kTile; ++x, p += 4) resampler.add(x, y, p[0], p[1], p[2], p[3]);
+        continue;
+      }
+      for (int y = 0; y < kTile; ++y) {
+        if (!resampler.rowUsed(y)) continue;
+        for (int x = 0; x < kTile; ++x) {
+          const int dx = column * kTile + x - cx, dy = ty * kTile + y - cy;
+          const int d2 = dx * dx + 2 * dy * dy;
+          if (d2 < 12) resampler.add(x, y, 45, 117, 249, 255);
+          else if (d2 < 36) resampler.add(x, y, 94, 201, 250, 255);
+        }
       }
     }
-    const char* when = std::getenv("C3_WEATHER_TIME");
-    return {pixels, when ? static_cast<uint32_t>(std::atol(when)) : 1784550600u, State::Ready};
   }
-  // A synthetic echo anchored 4 km east and 3 km north of the radar.
-  Sampling echo;
-  const float lat = view.lat + 3.0f / 111.0f;
-  const float lon = view.lon + 4.0f / (111.0f * cos(view.lat * kPi / 180));
-  if (!project({lat, lon, view.outer_km}, echo)) return {nullptr, 0, State::Unavailable};
-  const int scale = 1 << (sampling.zoom - std::min(sampling.zoom, echo.zoom));
-  const int echo_scale = 1 << (echo.zoom - std::min(sampling.zoom, echo.zoom));
-  const int cx = echo.x[kSide / 2] * scale / echo_scale;
-  const int cy = echo.y[kSide / 2] * scale / echo_scale;
-  for (int y = 0; y < kSide; ++y) {
-    for (int x = 0; x < kSide; ++x) {
-      const int dx = sampling.x[x] - cx;
-      const int dy = sampling.y[y] - cy;
-      const int d2 = dx * dx + 2 * dy * dy;
-      pixels[y * kSide + x] = d2 < 12 ? ui::radar::rgb565(45, 117, 249)
-          : d2 < 36 ? ui::radar::rgb565(94, 201, 250) : 0;
-    }
-  }
-  return {pixels, 1784550600, State::Ready};
+  resampler.finish(raster);
+  cached = view;
+  ready = true;
+  return {raster, stamp, State::Ready};
 }
 }  // namespace services::weather
 

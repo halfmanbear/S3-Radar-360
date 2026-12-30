@@ -9,13 +9,18 @@ int main() {
       for (int lon = -180; lon < 180; lon += 3) {
         Sampling sample;
         if (!project({float(lat),float(lon),range * (4.f/3)}, sample)) return 1;
-        int columns = int(floor(double(sample.x[kSide-1])/kTile) -
-                          floor(double(sample.x[0])/kTile)) + 1;
+        int columns = int(floor(double(texelOf(sample.x[kSide-1]))/kTile) -
+                          floor(double(texelOf(sample.x[0]))/kTile)) + 1;
         int rows = 0, prev = -1;
-        for (int y : sample.y) if (y >= 0 && y/kTile != prev) {
+        for (int32_t fixed : sample.y) if (fixed >= 0 && texelOf(fixed)/kTile != prev) {
           ++rows;
-          prev = y/kTile;
+          prev = texelOf(fixed)/kTile;
         }
+        // Bilinear corners stay inside the same tiles.
+        static Resampler resampler;
+        assert(resampler.begin(sample));
+        assert((resampler.tile_x1 - resampler.tile_x0 + 1) *
+               (resampler.tile_y1 - resampler.tile_y0 + 1) == columns * rows);
 #ifndef BASELINE
         if (range >= 50) assert(sample.zoom <= 6 && columns * rows <= 4);
 #endif
