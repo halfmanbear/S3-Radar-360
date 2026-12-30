@@ -30,12 +30,13 @@ def digest(data):
 
 def inputs():
     files = ["release.json", "scripts/release_metadata.py", "scripts/update_readme_images.py",
-             "platformio.ini", "tools/host_preview/build.sh"]
+             "platformio.ini", "tools/host_preview/build.sh",
+             "tools/host_preview/make_weather_tiles.py"]
     files.extend("src/services/"+name for name in ("web_page.h", "radar_location.cpp",
                  "adsb_store.cpp", "route.cpp", "forecast.cpp"))
     for folder in ("src/ui", "src/data", "include", "tools/host_preview", "data"):
         files.extend(str(p.relative_to(ROOT)) for p in (ROOT/folder).rglob("*")
-                     if p.suffix in (".cpp", ".h", ".hpp", ".vlw", ".rgba"))
+                     if p.suffix in (".cpp", ".h", ".hpp", ".vlw"))
     return digest("".join(f + digest((ROOT/f).read_bytes()) for f in sorted(files)).encode())
 
 
@@ -96,10 +97,13 @@ def web(frame):
 def generate(tmp, groups):
     from PIL import Image
     env = {k:v for k,v in os.environ.items() if not k.startswith("C3_")}
-    # Real-shaped rain from the synthetic RainViewer tiles around Heathrow
-    # (make_weather_tiles.py), drawn through the firmware's own resampling.
+    # Real-shaped rain from synthetic RainViewer tiles around Heathrow, drawn
+    # through the firmware's own resampling. Generated here: they are not in git.
+    tiles = tmp/"weather_tiles"
+    subprocess.run(["python3", HOST/"make_weather_tiles.py", tiles], check=True,
+                   stdout=subprocess.DEVNULL)
     env.update(TZ="UTC", C3_FIXED_TIME="1784550600", RD03_FAST_DISPLAY="1",
-               C3_WEATHER_TILES=str(HOST/"weather_tiles"))
+               C3_WEATHER_TILES=str(tiles))
     subprocess.run([HOST/"build.sh"], cwd=ROOT, env=env, check=True)
     fixtures(tmp)
     cache = {}
